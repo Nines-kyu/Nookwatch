@@ -1,0 +1,282 @@
+"""SQLite storage: devices (MAC is the identity) and scan runs."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+from nookwatch.core import paths, vendor
+from nookwatch.core.scanner import ScanResult
+
+# Each entry upgrades the schema by one version (PRAGMA user_version). Append only.
+MIGRATIONS: list[str] = [
+    """
+    CREATE TABLE devices (
+        mac           TEXT PRIMARY KEY,
+        last_ip       TEXT NOT NULL DEFAULT '',
+        vendor        TEXT,             -- NULL: not looked up yet; '': unknown
+        private_mac   INTEGER NOT NULL DEFAULT 0,
+        name          TEXT NOT NULL DEFAULT '',
+        owner         TEXT NOT NULL DEFAULT '',
+        type          TEXT NOT NULL DEFAULT '',
+        known         INTEGER NOT NULL DEFAULT 0,
+        notes         TEXT NOT NULL DEFAULT '',
+        first_seen    TEXT NOT NULL,
+        last_seen     TEXT NOT NULL,
+        online        INTEGER NOT NULL DEFAULT 1,
+        missed_scans  INTEGER NOT NULL DEFAULT 0,
+        notified_at   TEXT,
+        acknowledged  INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE scan_runs (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at     TEXT NOT NULL,
+        finished_at    TEXT NOT NULL,
+        network        TEXT NOT NULL DEFAULT '',
+        hosts_scanned  INTEGER NOT NULL DEFAULT 0,
+        devices_found  INTEGER NOT NULL DEFAULT 0,
+        new_devices    INTEGER NOT NULL DEFAULT 0,
+        error          TEXT NOT NULL DEFAULT ''
+    );
+    """,
+]
+
+EDITABLE_FIELDS = {"name", "owner", "type", "known", "notes", "acknowledged"}
+DEVICE_TYPES = ["", "Phone", "Laptop", "Desktop", "Tablet", "TV", "Console", "Speaker", "Camera",
+                "Printer", "Router", "Access point", "Smart home", "Wearable", "Server", "Other"]
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def parse_time(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@dataclass
+class Device:
+    mac: str
+    last_ip: str
+    vendor: str
+    private_mac: bool
+    name: str
+    owner: str
+    type: str
+    known: bool
+    notes: str
+    first_seen: datetime
+    last_seen: datetime
+    online: bool
+    missed_scans: int
+    notified_at: datetime | None
+    acknowledged: bool
+
+    @property
+    def maker(self) -> str:
+        return vendor.PRIVATE_MAC if self.private_mac else (self.vendor or "")
+
+    @property
+    def is_new(self) -> bool:
+        """Not marked known and not yet acknowledged."""
+        return not self.known and not self.acknowledged
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> "Device":
+        return cls(
+            mac=row["mac"], last_ip=row["last_ip"], vendor=row["vendor"] or "",
+            private_mac=bool(row["private_mac"]), name=row["name"], owner=row["owner"], type=row["type"],
+            known=bool(row["known"]), notes=row["notes"], first_seen=parse_time(row["first_seen"]),
+            last_seen=parse_time(row["last_seen"]), online=bool(row["online"]),
+            missed_scans=row["missed_scans"], notified_at=parse_time(row["notified_at"]),
+            acknowledged=bool(row["acknowledged"]),
+        )
+
+
+@dataclass
+class ScanRun:
+    id: int
+    started_at: datetime
+    finished_at: datetime
+    network: str
+    hosts_scanned: int
+    devices_found: int
+    new_devices: int
+    error: str
+
+
+@dataclass
+class ApplyOutcome:
+    run_id: int
+    new_devices: list[str] = field(default_factory=list)  # MACs seen for the first time
+    came_online: list[str] = field(default_factory=list)  # known-before MACs back online
+    went_offline: list[str] = field(default_factory=list)
+
+
+class Store:
+    def __init__(self, path: Path | str | None = None):
+        self.path = str(path or paths.db_path())
+        self.conn = sqlite3.connect(self.path, timeout=10)
+        self.conn.row_factory = sqlite3.Row
+        if self.path != ":memory:":
+            self.conn.execute("PRAGMA journal_mode=WAL")
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.migrate()
+
+    # -------------------------------------------------------------- lifecycle
+
+    def close(self) -> None:
+        self.conn.close()
+
+    def __enter__(self) -> "Store":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    @property
+    def schema_version(self) -> int:
+        return self.conn.execute("PRAGMA user_version").fetchone()[0]
+
+    def migrate(self) -> None:
+        current = self.schema_version
+        if current > len(MIGRATIONS):
+            raise RuntimeError(f"Database schema v{current} is newer than this Nookwatch (v{len(MIGRATIONS)})")
+        for version, script in enumerate(MIGRATIONS[current:], start=current + 1):
+            # One transaction per migration, so a failure leaves the previous version intact.
+            self.conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {version};\nCOMMIT;")
+
+    # -------------------------------------------------------------- devices
+
+    def devices(self) -> list[Device]:
+        rows = self.conn.execute("SELECT * FROM devices ORDER BY online DESC, last_seen DESC")
+        return [Device.from_row(r) for r in rows]
+
+    def device(self, mac: str) -> Device | None:
+        row = self.conn.execute("SELECT * FROM devices WHERE mac = ?", (mac,)).fetchone()
+        return Device.from_row(row) if row else None
+
+    def update_device(self, mac: str, **changes) -> None:
+        unknown = set(changes) - EDITABLE_FIELDS
+        if unknown:
+            raise ValueError(f"Not editable: {', '.join(sorted(unknown))}")
+        if changes.get("known"):
+            changes["acknowledged"] = True  # marking a device known also acknowledges it
+        values = {k: (int(v) if isinstance(v, bool) else v) for k, v in changes.items()}
+        if not values:
+            return
+        assignments = ", ".join(f"{k} = ?" for k in values)
+        with self.conn:
+            self.conn.execute(f"UPDATE devices SET {assignments} WHERE mac = ?", (*values.values(), mac))
+
+    def acknowledge(self, macs: Iterable[str]) -> None:
+        with self.conn:
+            self.conn.executemany("UPDATE devices SET acknowledged = 1 WHERE mac = ?", [(m,) for m in macs])
+
+    def delete_device(self, mac: str) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM devices WHERE mac = ?", (mac,))
+
+    def claim_alerts(self, now: datetime | None = None) -> list[Device]:
+        """Online devices that are not known, not acknowledged and never alerted.
+
+        They are marked as alerted, so each device is announced only once.
+        """
+        now = now or utcnow()
+        rows = self.conn.execute(
+            "SELECT * FROM devices WHERE online = 1 AND known = 0 AND acknowledged = 0 AND notified_at IS NULL"
+            " ORDER BY first_seen"
+        ).fetchall()
+        devices = [Device.from_row(r) for r in rows]
+        if devices:
+            with self.conn:
+                self.conn.executemany(
+                    "UPDATE devices SET notified_at = ? WHERE mac = ?", [(_iso(now), d.mac) for d in devices]
+                )
+        return devices
+
+    # -------------------------------------------------------------- scans
+
+    def apply_scan(
+        self,
+        result: ScanResult,
+        offline_after: int = 3,
+        lookup: Callable[[Iterable[str]], dict[str, str]] = vendor.lookup_many,
+    ) -> ApplyOutcome:
+        """Record a scan: upsert sighted devices and count misses for the rest."""
+        offline_after = max(1, offline_after)
+        existing = {r["mac"]: r for r in self.conn.execute("SELECT mac, online, vendor FROM devices")}
+        need_vendor = [s.mac for s in result.sightings if s.mac not in existing or existing[s.mac]["vendor"] is None]
+        vendors = lookup(need_vendor) if need_vendor else {}
+        seen = {s.mac for s in result.sightings}
+        outcome = ApplyOutcome(run_id=0)
+
+        with self.conn:
+            for s in result.sightings:
+                ts = _iso(s.seen_at)
+                maker = vendors.get(s.mac)
+                private = maker == vendor.PRIVATE_MAC or vendor.is_private_mac(s.mac)
+                stored_vendor = "" if private else maker
+                if s.mac not in existing:
+                    self.conn.execute(
+                        "INSERT INTO devices (mac, last_ip, vendor, private_mac, first_seen, last_seen, online)"
+                        " VALUES (?, ?, ?, ?, ?, ?, 1)",
+                        (s.mac, s.ip, stored_vendor if stored_vendor is not None else "", int(private), ts, ts),
+                    )
+                    outcome.new_devices.append(s.mac)
+                else:
+                    if not existing[s.mac]["online"]:
+                        outcome.came_online.append(s.mac)
+                    self.conn.execute(
+                        "UPDATE devices SET last_ip = ?, last_seen = ?, online = 1, missed_scans = 0,"
+                        " vendor = COALESCE(vendor, ?), private_mac = ? WHERE mac = ?",
+                        (s.ip, ts, stored_vendor, int(private), s.mac),
+                    )
+
+            if not result.cancelled:
+                for mac, row in existing.items():
+                    if mac in seen or not row["online"]:
+                        continue
+                    missed = self.conn.execute(
+                        "UPDATE devices SET missed_scans = missed_scans + 1 WHERE mac = ? RETURNING missed_scans",
+                        (mac,),
+                    ).fetchone()[0]
+                    if missed >= offline_after:
+                        self.conn.execute("UPDATE devices SET online = 0 WHERE mac = ?", (mac,))
+                        outcome.went_offline.append(mac)
+
+            cur = self.conn.execute(
+                "INSERT INTO scan_runs (started_at, finished_at, network, hosts_scanned, devices_found, new_devices,"
+                " error) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (_iso(result.started_at), _iso(result.finished_at), result.network, result.hosts_scanned,
+                 len(result.sightings), len(outcome.new_devices), "cancelled" if result.cancelled else ""),
+            )
+            outcome.run_id = cur.lastrowid
+        return outcome
+
+    def record_failed_scan(self, started_at: datetime, error: str, network: str = "") -> int:
+        with self.conn:
+            cur = self.conn.execute(
+                "INSERT INTO scan_runs (started_at, finished_at, network, error) VALUES (?, ?, ?, ?)",
+                (_iso(started_at), _iso(utcnow()), network, error or "error"),
+            )
+        return cur.lastrowid
+
+    def scan_runs(self, limit: int = 50) -> list[ScanRun]:
+        rows = self.conn.execute("SELECT * FROM scan_runs ORDER BY id DESC LIMIT ?", (limit,))
+        return [
+            ScanRun(r["id"], parse_time(r["started_at"]), parse_time(r["finished_at"]), r["network"],
+                    r["hosts_scanned"], r["devices_found"], r["new_devices"], r["error"])
+            for r in rows
+        ]
+
+    def last_scan(self) -> ScanRun | None:
+        runs = self.scan_runs(limit=1)
+        return runs[0] if runs else None
