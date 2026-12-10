@@ -31,4 +31,5 @@ module-root = ""
 testpaths = ["tests"]
 filterwarnings = [
     "error::ResourceWarning",
+    "error::pytest.PytestUnraisableExceptionWarning",
 ]

@@ -124,11 +124,15 @@ class Store:
     def __init__(self, path: Path | str | None = None):
         self.path = str(path or paths.db_path())
         self.conn = sqlite3.connect(self.path, timeout=10)
-        self.conn.row_factory = sqlite3.Row
-        if self.path != ":memory:":
-            self.conn.execute("PRAGMA journal_mode=WAL")
-        self.conn.execute("PRAGMA foreign_keys=ON")
-        self.migrate()
+        try:
+            self.conn.row_factory = sqlite3.Row
+            if self.path != ":memory:":
+                self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.migrate()
+        except Exception:
+            self.conn.close()
+            raise
 
     # -------------------------------------------------------------- lifecycle
 
