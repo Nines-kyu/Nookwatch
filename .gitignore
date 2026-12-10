@@ -1,0 +1,39 @@
+# AI tooling notes (never commit)
+CLAUDE.md
+AGENTS.md
+.claude/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Runtime data (normally lives in %APPDATA%\Nookwatch)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Build outputs
+*.exe
+*.msi
+
+# Keys and credentials (never commit)
+*.pem
+*.key
+*.pfx
+.env
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
