@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -43,9 +43,14 @@ class TypeDelegate(QStyledItemDelegate):
 
 
 class MainWindow(QMainWindow):
+    settings_requested = Signal()
+    devices_edited = Signal()
+
     def __init__(self, controller: Controller, parent=None):
         super().__init__(parent)
         self.controller = controller
+        self.tray_available = False  # set by the app when a tray icon is showing
+        self.quitting = False
         self.setWindowTitle("Nookwatch")
         self.resize(1100, 600)
 
@@ -63,12 +68,15 @@ class MainWindow(QMainWindow):
         self.status_combo = QComboBox()
         self.status_combo.addItems(DeviceFilterProxy.FILTERS)
         self.status_combo.currentTextChanged.connect(self.proxy.set_status)
+        self.settings_button = QPushButton("Settings")
+        self.settings_button.clicked.connect(self.settings_requested)
 
         bar = QHBoxLayout()
         bar.addWidget(self.scan_button)
         bar.addWidget(self.filter_edit, 1)
         bar.addWidget(QLabel("Show:"))
         bar.addWidget(self.status_combo)
+        bar.addWidget(self.settings_button)
 
         # Table
         self.table = QTableView()
@@ -112,11 +120,34 @@ class MainWindow(QMainWindow):
         controller.scan_failed.connect(lambda _msg: self._on_scan_ended())
         controller.devices_changed.connect(self.reload)
         self.model.edited.connect(lambda _mac: self._update_counts())
+        self.model.edited.connect(lambda _mac: self.devices_edited.emit())
 
         self.reload()
         self._on_scan_ended()
         if controller.scanning:
             self._on_scan_started()
+
+    # -------------------------------------------------------------- tray behaviour
+
+    def closeEvent(self, event) -> None:
+        if not self.quitting and self.tray_available and self.controller.settings.close_to_tray:
+            event.ignore()
+            self.hide()
+            return
+        super().closeEvent(event)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if (
+            event.type() == QEvent.Type.WindowStateChange
+            and self.isMinimized()
+            and self.tray_available
+            and self.controller.settings.minimize_to_tray
+        ):
+            QTimer.singleShot(0, self.hide)
+
+    def show_new_only(self) -> None:
+        self.status_combo.setCurrentText("New")
 
     # -------------------------------------------------------------- updates
 
@@ -189,12 +220,14 @@ class MainWindow(QMainWindow):
         self.controller.store.acknowledge(d.mac for d in devices)
         self.model.refresh_macs(d.mac for d in devices)
         self._update_counts()
+        self.devices_edited.emit()
 
     def _set_known(self, devices: list[Device], known: bool) -> None:
         for d in devices:
             self.controller.store.update_device(d.mac, known=known)
         self.model.refresh_macs(d.mac for d in devices)
         self._update_counts()
+        self.devices_edited.emit()
 
     def _edit_notes(self, device: Device) -> None:
         from PySide6.QtWidgets import QInputDialog
@@ -214,3 +247,4 @@ class MainWindow(QMainWindow):
             for d in devices:
                 self.controller.store.delete_device(d.mac)
             self.reload()
+            self.devices_edited.emit()

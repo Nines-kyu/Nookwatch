@@ -188,6 +188,10 @@ class Store:
         with self.conn:
             self.conn.execute("DELETE FROM devices WHERE mac = ?", (mac,))
 
+    def pending_count(self) -> int:
+        """Devices not marked known and not yet acknowledged."""
+        return self.conn.execute("SELECT COUNT(*) FROM devices WHERE known = 0 AND acknowledged = 0").fetchone()[0]
+
     def claim_alerts(self, now: datetime | None = None) -> list[Device]:
         """Online devices that are not known, not acknowledged and never alerted.
 
