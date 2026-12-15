@@ -56,6 +56,12 @@ class DeviceDelegate(QStyledItemDelegate):
         d: Device | None = index.data(DEVICE_ROLE)
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
+        cell_hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        # The view publishes the row under the mouse as a property; every cell of it is drawn as hovered.
+        if opt.widget is not None and index.row() == opt.widget.property("hoverRow"):
+            opt.state |= QStyle.StateFlag.State_MouseOver
+        else:
+            opt.state &= ~QStyle.StateFlag.State_MouseOver
         custom = self.custom(index)
         if custom:
             opt.text = ""
@@ -65,7 +71,7 @@ class DeviceDelegate(QStyledItemDelegate):
         if d is None:
             return
         if custom:
-            self.paint_content(painter, opt, d)
+            self.paint_content(painter, opt, d, cell_hovered)
         if d.is_new and self._is_leftmost(opt, index):
             painter.fillRect(QRect(opt.rect.left(), opt.rect.top(), theme.BAR_WIDTH, opt.rect.height()),
                              QColor(theme.ACCENT))
@@ -84,7 +90,7 @@ class DeviceDelegate(QStyledItemDelegate):
             return bool(d and d.private_mac)
         return True
 
-    def paint_content(self, p: QPainter, opt, d: Device) -> None:
+    def paint_content(self, p: QPainter, opt, d: Device, cell_hovered: bool = False) -> None:
         col = opt.index.column()
         rect = opt.rect.adjusted(theme.PAD, 0, -theme.PAD, 0)
         cy = rect.center().y() + 0.5
@@ -108,7 +114,7 @@ class DeviceDelegate(QStyledItemDelegate):
         elif col == COL_MAKER:  # only reached for private MACs
             draw_pill(p, rect.left(), cy, "Private MAC", theme.TEXT_MUTED, theme.PILL_BG, opt.font)
         elif col == COL_KNOWN:
-            self._paint_star(p, opt.rect, d.known, bool(opt.state & QStyle.StateFlag.State_MouseOver))
+            self._paint_star(p, opt.rect, d.known, cell_hovered)  # the star lights up only under the pointer
 
     @staticmethod
     def _paint_star(p: QPainter, rect: QRect, known: bool, hover: bool) -> None:

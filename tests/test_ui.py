@@ -464,3 +464,23 @@ def test_ip_and_mac_fit_with_the_real_stylesheet_and_ignore_narrow_saved_widths(
         window.close()
     finally:
         app.setStyleSheet("")
+
+
+def test_hover_highlights_the_whole_row(env):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    store, sweep, controller = env
+    scan(controller)
+    window = _shown_window(env)
+    window.reload()
+    QCoreApplication.processEvents()
+    assert window.table.property("hoverRow") == -1
+    pos = QPointF(window.table.visualRect(window.proxy.index(1, models.COL_OWNER)).center())
+    move = QMouseEvent(QEvent.Type.MouseMove, pos, pos, Qt.MouseButton.NoButton, Qt.MouseButton.NoButton,
+                       Qt.KeyboardModifier.NoModifier)
+    window.eventFilter(window.table.viewport(), move)
+    assert window.table.property("hoverRow") == 1  # a cell hover marks its whole row
+    window.eventFilter(window.table.viewport(), QEvent(QEvent.Type.Leave))
+    assert window.table.property("hoverRow") == -1
+    window.close()

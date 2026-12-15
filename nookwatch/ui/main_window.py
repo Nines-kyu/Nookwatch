@@ -246,6 +246,7 @@ class MainWindow(QMainWindow):
         self._clamp_to_minimums()
         header.sectionResized.connect(self._enforce_min_width)
         header.released.connect(lambda: self.fill_name(grow_only=True))
+        self.table.setProperty("hoverRow", -1)
         self.table.viewport().installEventFilter(self)
         order = saved.get("order")
         if isinstance(order, list) and sorted(order) == list(range(len(COLUMNS))):
@@ -305,7 +306,17 @@ class MainWindow(QMainWindow):
             finally:
                 self._filling = False
 
+    def _set_hover_row(self, row: int) -> None:
+        if self.table.property("hoverRow") != row:
+            self.table.setProperty("hoverRow", row)
+            self.table.viewport().update()
+
     def eventFilter(self, obj, event) -> bool:
+        if obj is self.table.viewport():
+            if event.type() == QEvent.Type.MouseMove:
+                self._set_hover_row(self.table.rowAt(int(event.position().y())))
+            elif event.type() in (QEvent.Type.Leave, QEvent.Type.Wheel):
+                self._set_hover_row(-1)
         if obj is self.table.viewport() and event.type() == QEvent.Type.Resize:
             width = self.table.viewport().width()
             if width != self._viewport_width:  # not when only the horizontal scrollbar appeared (height change)
