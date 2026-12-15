@@ -6,10 +6,12 @@ import ipaddress
 from datetime import datetime
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtGui import QBrush, QColor
 
 from nookwatch.core.storage import Device, Store
 from nookwatch.core.vendor import PRIVATE_MAC
+from nookwatch.ui import theme
+from nookwatch.ui.timefmt import relative_time
 
 COLUMNS = ["Status", "Name", "IP", "MAC", "Maker", "Owner", "Type", "Known", "First seen", "Last seen"]
 (COL_STATUS, COL_NAME, COL_IP, COL_MAC, COL_MAKER, COL_OWNER, COL_TYPE, COL_KNOWN, COL_FIRST, COL_LAST) = range(
@@ -20,19 +22,16 @@ EDITABLE_TEXT = {COL_NAME: "name", COL_OWNER: "owner", COL_TYPE: "type"}
 SORT_ROLE = Qt.ItemDataRole.UserRole + 1
 DEVICE_ROLE = Qt.ItemDataRole.UserRole + 2
 
-ONLINE_COLOR = QColor("#2e7d32")
-OFFLINE_COLOR = QColor("#9e9e9e")
-NEW_BG = QColor(255, 193, 7, 60)
-PRIVATE_COLOR = QColor("#6a1b9a")
+UNKNOWN_MAKER = "Unknown"
+MUTED = QBrush(QColor(theme.TEXT_MUTED))
 
 
 def local_time(dt: datetime | None) -> str:
     return dt.astimezone().strftime("%Y-%m-%d %H:%M") if dt else ""
 
 
-def status_text(d: Device) -> str:
-    text = "Online" if d.online else "Offline"
-    return f"{text} • New" if d.is_new else text
+def full_time(dt: datetime | None) -> str:
+    return dt.astimezone().strftime("%Y-%m-%d %H:%M:%S") if dt else ""
 
 
 class DeviceTableModel(QAbstractTableModel):
@@ -68,8 +67,6 @@ class DeviceTableModel(QAbstractTableModel):
         base = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
         if index.column() in EDITABLE_TEXT:
             return base | Qt.ItemFlag.ItemIsEditable
-        if index.column() == COL_KNOWN:
-            return base | Qt.ItemFlag.ItemIsUserCheckable
         return base
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
@@ -87,31 +84,38 @@ class DeviceTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.CheckStateRole and col == COL_KNOWN:
             return Qt.CheckState.Checked if d.known else Qt.CheckState.Unchecked
         if role == Qt.ItemDataRole.ForegroundRole:
-            if col == COL_STATUS:
-                return QBrush(ONLINE_COLOR if d.online else OFFLINE_COLOR)
-            if col == COL_MAKER and d.private_mac:
-                return QBrush(PRIVATE_COLOR)
-            if not d.online:
-                return QBrush(OFFLINE_COLOR)
-        if role == Qt.ItemDataRole.BackgroundRole and d.is_new:
-            return QBrush(NEW_BG)
-        if role == Qt.ItemDataRole.FontRole and col == COL_MAKER and d.private_mac:
-            font = QFont()
-            font.setItalic(True)
-            return font
+            if not d.online or (col == COL_MAKER and not d.maker):  # offline rows dimmed, "Unknown" muted
+                return MUTED
+            return None
         if role == Qt.ItemDataRole.ToolTipRole:
-            if col == COL_MAKER and d.private_mac:
-                return "Locally administered (randomised) MAC: the maker can't be looked up."
-            if col == COL_STATUS and d.online and d.missed_scans:
-                return f"Missed the last {d.missed_scans} scan(s)"
-            if d.notes:
-                return d.notes
+            return self._tooltip(d, col)
         return None
+
+    @staticmethod
+    def _tooltip(d: Device, col: int) -> str | None:
+        if col == COL_MAKER and d.private_mac:
+            return "Locally administered (randomised) MAC: the maker can't be looked up."
+        if col == COL_MAKER and not d.maker:
+            return "This MAC prefix is not in the bundled IEEE vendor list."
+        if col == COL_STATUS:
+            parts = ["Online" if d.online else "Offline"]
+            if d.is_new:
+                parts.append("new: not marked known or acknowledged yet")
+            if d.online and d.missed_scans:
+                parts.append(f"missed the last {d.missed_scans} scan(s)")
+            return ", ".join(parts)
+        if col == COL_KNOWN:
+            return "Known device (click to unmark)" if d.known else "Click to mark as known"
+        if col == COL_FIRST:
+            return f"First seen {full_time(d.first_seen)}"
+        if col == COL_LAST:
+            return f"Last seen {full_time(d.last_seen)}"
+        return d.notes or None
 
     @staticmethod
     def _display(d: Device, col: int):
         if col == COL_STATUS:
-            return status_text(d)
+            return "Online" if d.online else "Offline"
         if col == COL_NAME:
             return d.name
         if col == COL_IP:
@@ -119,7 +123,7 @@ class DeviceTableModel(QAbstractTableModel):
         if col == COL_MAC:
             return d.mac
         if col == COL_MAKER:
-            return PRIVATE_MAC if d.private_mac else d.vendor
+            return PRIVATE_MAC if d.private_mac else (d.vendor or UNKNOWN_MAKER)
         if col == COL_OWNER:
             return d.owner
         if col == COL_TYPE:
@@ -127,9 +131,9 @@ class DeviceTableModel(QAbstractTableModel):
         if col == COL_KNOWN:
             return ""
         if col == COL_FIRST:
-            return local_time(d.first_seen)
+            return relative_time(d.first_seen)
         if col == COL_LAST:
-            return local_time(d.last_seen)
+            return relative_time(d.last_seen)
         return None
 
     @staticmethod
@@ -175,6 +179,12 @@ class DeviceTableModel(QAbstractTableModel):
             self._devices[row] = updated
         self.dataChanged.emit(self.index(row, 0), self.index(row, len(COLUMNS) - 1))
 
+    def refresh_times(self) -> None:
+        """Re-render the relative time columns ("3 min ago") without touching anything else."""
+        if self._devices:
+            last = len(self._devices) - 1
+            self.dataChanged.emit(self.index(0, COL_FIRST), self.index(last, COL_LAST), [Qt.ItemDataRole.DisplayRole])
+
     def refresh_macs(self, macs) -> None:
         wanted = set(macs)
         for row, d in enumerate(self._devices):
@@ -183,40 +193,38 @@ class DeviceTableModel(QAbstractTableModel):
 
 
 class DeviceFilterProxy(QSortFilterProxyModel):
-    FILTERS = ["All", "Online", "Offline", "New", "Not known"]
+    FILTERS = ["Online", "All", "New", "Unknown"]  # "Unknown" = not marked known
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setSortRole(SORT_ROLE)
         self.setFilterCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
         self._text = ""
-        self._status = "All"
+        self.status = "All"
 
     def _change_filter(self, apply) -> None:
-        if hasattr(self, "beginFilterChange"):  # Qt 6.9+; invalidateFilter() is deprecated there
-            self.beginFilterChange()
-            apply()
-            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        apply()
+        # beginFilterChange/endFilterChange crashed intermittently here with a live sorted view
+        # attached (PySide6 6.12), so use the plain invalidation.
+        if hasattr(self, "invalidateRowsFilter"):  # Qt 6.10+, the non-deprecated spelling
+            self.invalidateRowsFilter()
         else:
-            apply()
             self.invalidateFilter()
 
     def set_text(self, text: str) -> None:
         self._change_filter(lambda: setattr(self, "_text", text.strip().casefold()))
 
     def set_status(self, status: str) -> None:
-        self._change_filter(lambda: setattr(self, "_status", status))
+        self._change_filter(lambda: setattr(self, "status", status))
 
     def filterAcceptsRow(self, source_row, source_parent):
         model = self.sourceModel()
         d: Device = model.device_at(source_row)
-        if self._status == "Online" and not d.online:
+        if self.status == "Online" and not d.online:
             return False
-        if self._status == "Offline" and d.online:
+        if self.status == "New" and not d.is_new:
             return False
-        if self._status == "New" and not d.is_new:
-            return False
-        if self._status == "Not known" and d.known:
+        if self.status == "Unknown" and d.known:
             return False
         if self._text:
             haystack = " ".join(

@@ -5,19 +5,22 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
+from PySide6.QtCore import QEvent, QPoint, QPointF
+from PySide6.QtGui import QMouseEvent
+
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, Qt  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QStyleOptionViewItem  # noqa: E402
 
 from nookwatch.core.network import NetworkError, NetworkInfo  # noqa: E402
 from nookwatch.core.scanner import ScanResult, Sighting  # noqa: E402
 from nookwatch.core.service import ScanCycle  # noqa: E402
 from nookwatch.core.settings import Settings  # noqa: E402
 from nookwatch.core.storage import Store  # noqa: E402
-from nookwatch.ui import models  # noqa: E402
+from nookwatch.ui import models, theme  # noqa: E402
 from nookwatch.ui.controller import Controller, ScanRunner  # noqa: E402
 from nookwatch.ui.main_window import MainWindow  # noqa: E402
 
@@ -120,8 +123,12 @@ def test_window_shows_devices_after_scan(env):
     wait_until(lambda: window.scan_button.isEnabled())
     assert "3 devices answered" in window.scan_label.text()
     assert "via Wi-Fi" in window.scan_label.text()
-    assert window.counts_label.text() == "3 online / 3 devices / 3 new"
+    assert chip_counts(window) == {"Online": 3, "All": 3, "New": 3, "Unknown": 3}
     window.close()
+
+
+def chip_counts(window):
+    return {name: int(chip.text().split()[-1]) for name, chip in window.chips.items()}
 
 
 def _row_of(model, mac):
@@ -136,9 +143,11 @@ def test_private_mac_badge_and_status(env):
     row = _row_of(model, PHONE)
     maker = model.index(row, models.COL_MAKER)
     assert maker.data() == "Private MAC"
-    assert maker.data(Qt.ItemDataRole.FontRole).italic()
     assert "randomised" in maker.data(Qt.ItemDataRole.ToolTipRole)
-    assert model.index(row, models.COL_STATUS).data() == "Online • New"
+    status = model.index(row, models.COL_STATUS)
+    assert status.data() == "Online"  # the "New" pill is painted by the delegate
+    assert status.data(models.DEVICE_ROLE).is_new
+    assert "new" in status.data(Qt.ItemDataRole.ToolTipRole)
     assert "XEROX" in model.index(_row_of(model, ROUTER), models.COL_MAKER).data().upper()
 
 
@@ -182,10 +191,10 @@ def test_filter_and_sort(env):
 
     proxy.set_status("New")
     assert proxy.rowCount() == 2
-    proxy.set_status("Not known")
+    proxy.set_status("Unknown")
     assert proxy.rowCount() == 2
-    proxy.set_status("Offline")
-    assert proxy.rowCount() == 0
+    proxy.set_status("Online")
+    assert proxy.rowCount() == 3
     proxy.set_status("All")
 
     proxy.sort(models.COL_IP, Qt.SortOrder.AscendingOrder)
@@ -202,5 +211,114 @@ def test_context_actions(env, monkeypatch):
     assert not store.device(PHONE).is_new
     window._set_known([store.device(TV)], True)
     assert store.device(TV).known
-    assert window.counts_label.text().endswith("/ 1 new")
+    assert chip_counts(window) == {"Online": 3, "All": 3, "New": 1, "Unknown": 2}
+    window.close()
+
+
+def test_unknown_maker_is_muted_text(env):
+    store, sweep, controller = env
+    scan(controller)
+    model = models.DeviceTableModel(store)
+    model.reload()
+    model.device_at(_row_of(model, TV)).vendor = ""
+    maker = model.index(_row_of(model, TV), models.COL_MAKER)
+    assert maker.data() == "Unknown"
+    assert maker.data(Qt.ItemDataRole.ForegroundRole).color().name() == theme.TEXT_MUTED
+    assert "not in the bundled" in maker.data(Qt.ItemDataRole.ToolTipRole)
+    known_maker = model.index(_row_of(model, ROUTER), models.COL_MAKER)
+    assert known_maker.data(Qt.ItemDataRole.ForegroundRole) is None
+
+
+def test_offline_rows_are_dimmed_and_times_are_relative(env):
+    store, sweep, controller = env
+    scan(controller)
+    model = models.DeviceTableModel(store)
+    model.reload()
+    row = _row_of(model, TV)
+    assert model.index(row, models.COL_NAME).data(Qt.ItemDataRole.ForegroundRole) is None
+    assert model.index(row, models.COL_LAST).data() == "just now"
+    d = model.device_at(row)
+    d.online = False
+    d.first_seen = datetime.now(timezone.utc) - timedelta(days=2)
+    d.last_seen = datetime.now(timezone.utc) - timedelta(minutes=3)
+    assert model.index(row, models.COL_NAME).data(Qt.ItemDataRole.ForegroundRole).color().name() == theme.TEXT_MUTED
+    assert model.index(row, models.COL_FIRST).data() == "2 days ago"
+    assert model.index(row, models.COL_LAST).data() == "3 min ago"
+    assert model.index(row, models.COL_LAST).data(Qt.ItemDataRole.ToolTipRole).startswith("Last seen 20")
+
+
+def test_chips_filter_the_table(env):
+    store, sweep, controller = env
+    window = make_window(env)
+    scan(controller)
+    store.update_device(ROUTER, known=True)
+    window.reload()
+    assert window.current_filter == "All" and window.chips["All"].isChecked()
+    window.chips["New"].click()
+    assert window.current_filter == "New" and window.proxy.rowCount() == 2
+    window.chips["Unknown"].click()
+    assert window.proxy.rowCount() == 2
+    window.chips["Online"].click()
+    assert window.proxy.rowCount() == 3
+    window.chips["All"].click()
+    assert window.chips["All"].isChecked() and not window.chips["Online"].isChecked()
+    window.close()
+
+
+def test_relative_time_timer_runs_only_while_visible(env):
+    window = make_window(env)
+    assert not window.time_timer.isActive()
+    window.show()
+    assert window.time_timer.isActive()
+    window.hide()
+    assert not window.time_timer.isActive()
+    window.close()
+
+
+def test_star_click_toggles_known(env):
+    store, sweep, controller = env
+    window = make_window(env)
+    scan(controller)
+    window.reload()
+    window.show()
+    delegate = window.table.itemDelegate()
+
+    def click():
+        # Marking known drops "New", which re-sorts the Status column, so look the row up each time.
+        row = next(r for r in range(window.proxy.rowCount()) if window.proxy.index(r, models.COL_MAC).data() == TV)
+        index = window.proxy.index(row, models.COL_KNOWN)
+        option = QStyleOptionViewItem()
+        option.rect = window.table.visualRect(index)
+        pos = QPointF(option.rect.center())
+        ev = QMouseEvent(QEvent.Type.MouseButtonRelease, pos, pos, Qt.MouseButton.LeftButton,
+                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+        return delegate.editorEvent(ev, window.proxy, option, index)
+
+    assert click() and store.device(TV).known
+    assert click() and not store.device(TV).known
+    window.close()
+
+
+def test_column_layout_is_remembered(env):
+    window = make_window(env)
+    window.show()
+    window.header.resizeSection(models.COL_MAKER, 222)
+    window.header.moveSection(window.header.visualIndex(models.COL_OWNER), 2)
+    window.table.sortByColumn(models.COL_IP, Qt.SortOrder.DescendingOrder)
+    window.close()
+    again = make_window(env)
+    assert again.header.sectionSize(models.COL_MAKER) == 222
+    assert again.header.visualIndex(models.COL_OWNER) == 2
+    assert again.header.sortIndicatorSection() == models.COL_IP
+    assert again.header.sortIndicatorOrder() == Qt.SortOrder.DescendingOrder
+    again.close()
+
+
+def test_default_columns_fit_without_horizontal_scrollbar(env):
+    window = make_window(env)
+    window.resize(1240, 660)
+    window.show()
+    QCoreApplication.processEvents()
+    assert not window.table.horizontalScrollBar().isVisible()
+    assert window.header.sectionSize(models.COL_NAME) >= 190
     window.close()

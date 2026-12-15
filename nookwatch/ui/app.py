@@ -17,6 +17,7 @@ from nookwatch.core import settings as settings_mod
 from nookwatch.core.settings import Settings
 from nookwatch.core.storage import ApplyOutcome, Store
 from nookwatch.ui.controller import Controller, ScanRunner
+from nookwatch.ui import theme
 from nookwatch.ui.main_window import MainWindow
 from nookwatch.ui.settings_dialog import SettingsDialog
 from nookwatch.ui.tray import Tray, app_icon
@@ -193,6 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     qapp = QApplication([argv[0], *qt_args])
     qapp.setApplicationName("Nookwatch")
+    theme.apply(qapp)
     qapp.setWindowIcon(app_icon())
     qapp.setQuitOnLastWindowClosed(False)
 

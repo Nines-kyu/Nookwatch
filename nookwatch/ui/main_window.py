@@ -6,6 +6,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QButtonGroup,
     QComboBox,
     QHBoxLayout,
     QHeaderView,
@@ -15,18 +16,42 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
-    QStyledItemDelegate,
     QTableView,
     QVBoxLayout,
     QWidget,
 )
 
 from nookwatch.core.storage import DEVICE_TYPES, Device
+from nookwatch.ui import state, theme
 from nookwatch.ui.controller import Controller
-from nookwatch.ui.models import COL_STATUS, COL_TYPE, DEVICE_ROLE, DeviceFilterProxy, DeviceTableModel, local_time
+from nookwatch.ui.models import (
+    COL_FIRST,
+    COL_IP,
+    COL_KNOWN,
+    COL_LAST,
+    COL_MAC,
+    COL_MAKER,
+    COL_NAME,
+    COL_OWNER,
+    COL_STATUS,
+    COL_TYPE,
+    COLUMNS,
+    DeviceFilterProxy,
+    DeviceTableModel,
+    local_time,
+)
+from nookwatch.ui.table_view import DeviceDelegate, FlatHeader
+
+RELATIVE_REFRESH_MS = 30_000  # only ticks while the window is visible
+
+# Default widths in px; Name takes whatever is left.
+DEFAULT_WIDTHS = {
+    COL_STATUS: 124, COL_IP: 108, COL_MAC: 140, COL_MAKER: 170, COL_OWNER: 88, COL_TYPE: 88,
+    COL_KNOWN: 80, COL_FIRST: 108, COL_LAST: 108,
+}
 
 
-class TypeDelegate(QStyledItemDelegate):
+class TypeDelegate(DeviceDelegate):
     """Editable combo box for the Type column (pick a common type or type your own)."""
 
     def createEditor(self, parent, option, index):
@@ -52,53 +77,73 @@ class MainWindow(QMainWindow):
         self.tray_available = False  # set by the app when a tray icon is showing
         self.quitting = False
         self.setWindowTitle("Nookwatch")
-        self.resize(1100, 600)
+        self.resize(1240, 660)
+        self.setMinimumSize(880, 420)
 
         self.model = DeviceTableModel(controller.store, self)
         self.proxy = DeviceFilterProxy(self)
         self.proxy.setSourceModel(self.model)
 
-        # Top bar
-        self.scan_button = QPushButton("Scan now")
-        self.scan_button.clicked.connect(controller.scan_now)
+        # Top bar: summary chips (they are the status filter), search, actions
+        self.chips: dict[str, QPushButton] = {}
+        chip_group = QButtonGroup(self)
+        chip_group.setExclusive(True)
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        for name in DeviceFilterProxy.FILTERS:
+            chip = QPushButton(name)
+            chip.setObjectName("chip")
+            chip.setCheckable(True)
+            chip.setCursor(Qt.CursorShape.PointingHandCursor)
+            chip.clicked.connect(lambda _checked=False, n=name: self.proxy.set_status(n))
+            chip_group.addButton(chip)
+            self.chips[name] = chip
+            bar.addWidget(chip)
+        self.chips["All"].setChecked(True)
+        bar.addStretch(1)
         self.filter_edit = QLineEdit()
         self.filter_edit.setPlaceholderText("Filter by name, IP, MAC, maker, owner...")
         self.filter_edit.setClearButtonEnabled(True)
+        self.filter_edit.setMinimumWidth(300)
         self.filter_edit.textChanged.connect(self.proxy.set_text)
-        self.status_combo = QComboBox()
-        self.status_combo.addItems(DeviceFilterProxy.FILTERS)
-        self.status_combo.currentTextChanged.connect(self.proxy.set_status)
+        bar.addWidget(self.filter_edit)
         self.settings_button = QPushButton("Settings")
         self.settings_button.clicked.connect(self.settings_requested)
-
-        bar = QHBoxLayout()
-        bar.addWidget(self.scan_button)
-        bar.addWidget(self.filter_edit, 1)
-        bar.addWidget(QLabel("Show:"))
-        bar.addWidget(self.status_combo)
         bar.addWidget(self.settings_button)
+        self.scan_button = QPushButton("Scan now")
+        self.scan_button.setObjectName("primary")
+        self.scan_button.clicked.connect(controller.scan_now)
+        bar.addWidget(self.scan_button)
 
         # Table
         self.table = QTableView()
+        self.header = FlatHeader(self.table)
+        self.table.setHorizontalHeader(self.header)
         self.table.setModel(self.proxy)
         self.table.setSortingEnabled(True)
-        self.table.sortByColumn(COL_STATUS, Qt.SortOrder.AscendingOrder)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
+        self.table.setFrameShape(QTableView.Shape.NoFrame)
+        self.table.setMouseTracking(True)
+        self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.table.verticalHeader().setDefaultSectionSize(theme.ROW_HEIGHT)
         self.table.setEditTriggers(
             QAbstractItemView.EditTrigger.DoubleClicked
             | QAbstractItemView.EditTrigger.EditKeyPressed
             | QAbstractItemView.EditTrigger.SelectedClicked
         )
+        self.table.setItemDelegate(DeviceDelegate(self.table))
         self.table.setItemDelegateForColumn(COL_TYPE, TypeDelegate(self.table))
-        header = self.table.horizontalHeader()
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._context_menu)
+        self._setup_columns()
 
         layout = QVBoxLayout()
+        layout.setContentsMargins(16, 14, 16, 8)
+        layout.setSpacing(12)
         layout.addLayout(bar)
         layout.addWidget(self.table)
         central = QWidget()
@@ -106,9 +151,14 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
 
         self.scan_label = QLabel()
-        self.counts_label = QLabel()
+        self.scan_label.setContentsMargins(10, 0, 0, 4)
+        self.statusBar().setSizeGripEnabled(False)
         self.statusBar().addWidget(self.scan_label, 1)
-        self.statusBar().addPermanentWidget(self.counts_label)
+
+        # Relative times ("3 min ago") are refreshed only while the window is on screen.
+        self.time_timer = QTimer(self)
+        self.time_timer.setInterval(RELATIVE_REFRESH_MS)
+        self.time_timer.timeout.connect(self.model.refresh_times)
 
         refresh = QAction(self)
         refresh.setShortcut(QKeySequence(QKeySequence.StandardKey.Refresh))
@@ -146,26 +196,74 @@ class MainWindow(QMainWindow):
         ):
             QTimer.singleShot(0, self.hide)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.model.refresh_times()
+        self.time_timer.start()
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.time_timer.stop()
+        self.save_ui_state()
+
+    # -------------------------------------------------------------- columns
+
+    def _setup_columns(self) -> None:
+        header = self.header
+        header.setSectionsMovable(True)
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        for col, width in DEFAULT_WIDTHS.items():
+            header.resizeSection(col, width)
+        saved = state.load()
+        widths = saved.get("widths")
+        if isinstance(widths, dict):
+            for key, width in widths.items():
+                if key.isdigit() and 0 <= int(key) < len(COLUMNS) and int(key) != COL_NAME \
+                        and isinstance(width, int) and 30 <= width <= 800:
+                    header.resizeSection(int(key), width)
+        order = saved.get("order")
+        if isinstance(order, list) and sorted(order) == list(range(len(COLUMNS))):
+            for visual, logical in enumerate(order):
+                header.moveSection(header.visualIndex(logical), visual)
+        sort = saved.get("sort")
+        if (isinstance(sort, list) and len(sort) == 2 and sort[0] in range(len(COLUMNS)) and sort[1] in (0, 1)):
+            self.table.sortByColumn(sort[0], Qt.SortOrder(sort[1]))
+        else:
+            self.table.sortByColumn(COL_STATUS, Qt.SortOrder.AscendingOrder)
+
+    def save_ui_state(self) -> None:
+        header = self.header
+        state.save({
+            "widths": {str(c): header.sectionSize(c) for c in range(len(COLUMNS)) if c != COL_NAME},
+            "order": [header.logicalIndex(v) for v in range(len(COLUMNS))],
+            "sort": [header.sortIndicatorSection(), header.sortIndicatorOrder().value],
+        })
+
+    @property
+    def current_filter(self) -> str:
+        return self.proxy.status
+
     def show_new_only(self) -> None:
-        self.status_combo.setCurrentText("New")
+        self.chips["New"].click()
 
     # -------------------------------------------------------------- updates
 
     def reload(self) -> None:
         self.model.reload()
-        self.table.resizeColumnsToContents()
-        for col in range(self.model.columnCount()):
-            self.table.setColumnWidth(col, min(self.table.columnWidth(col) + 12, 320))
         self._update_counts()
 
     def _update_counts(self) -> None:
         devices = [self.model.device_at(r) for r in range(self.model.rowCount())]
-        online = sum(d.online for d in devices)
-        new = sum(d.is_new for d in devices)
-        text = f"{online} online / {len(devices)} devices"
-        if new:
-            text += f" / {new} new"
-        self.counts_label.setText(text)
+        counts = {
+            "Online": sum(d.online for d in devices),
+            "All": len(devices),
+            "New": sum(d.is_new for d in devices),
+            "Unknown": sum(not d.known for d in devices),
+        }
+        for name, chip in self.chips.items():
+            chip.setText(f"{name}  {counts[name]}")
 
     def _on_scan_started(self) -> None:
         self.scan_button.setEnabled(False)

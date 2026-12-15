@@ -144,7 +144,8 @@ def test_alert_click_opens_new_filter(app_env):
     run_scan(app)
     app.tray.alert_clicked.emit()
     assert app.window.isVisible()
-    assert app.window.status_combo.currentText() == "New"
+    assert app.window.current_filter == "New"
+    assert app.window.chips["New"].isChecked()
 
 
 def test_settings_dialog_applies_saves_and_toggles_autostart(app_env):
