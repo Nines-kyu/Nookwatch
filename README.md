@@ -32,6 +32,14 @@ Data (SQLite database, settings) is stored in `%APPDATA%\Nookwatch`.
   once for each device that isn't marked known. It stays flagged "New" until you
   acknowledge it or mark it known.
 
+## The window
+
+Dark theme with one teal accent (all colours live in `nookwatch/ui/theme.py`). The chips above
+the table (Online / All / New / Unknown) are the status filter; "Unknown" means not marked known.
+New devices get a "New" pill and an accent bar on the row's left edge. Click the star to mark a
+device as known. Times are relative, with the full timestamp in the tooltip. Column widths, order
+and sort are remembered in `ui_state.json` next to the database.
+
 ## Start with Windows
 
 Settings > "Start with Windows" adds a per-user `Nookwatch` value under
