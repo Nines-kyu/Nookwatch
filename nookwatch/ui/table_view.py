@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, Signal, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QApplication, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip
 
@@ -157,12 +157,18 @@ class DeviceDelegate(QStyledItemDelegate):
 class FlatHeader(QHeaderView):
     """Flat header: muted caption text, hairline underneath, a small triangle on the sorted column."""
 
+    released = Signal()  # mouse button released on the header (end of a column drag/resize)
+
     def __init__(self, parent=None):
         super().__init__(Qt.Orientation.Horizontal, parent)
         self.setHighlightSections(False)
         self.setSectionsClickable(True)
         self.setFixedHeight(theme.HEADER_HEIGHT)
         self.setMinimumSectionSize(40)
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.released.emit()
 
     def paintSection(self, painter, rect, logical_index):
         if not rect.isValid():

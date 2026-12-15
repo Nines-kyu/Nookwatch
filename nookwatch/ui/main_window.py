@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QGuiApplication, QKeySequence
+from PySide6.QtGui import QAction, QFontMetrics, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QStyle,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -42,6 +43,7 @@ from nookwatch.ui.models import (
 )
 from nookwatch.ui.table_view import DeviceDelegate, FlatHeader
 
+NAME_MIN_WIDTH = 160
 RELATIVE_REFRESH_MS = 30_000  # only ticks while the window is visible
 
 # Default widths in px; Name takes whatever is left.
@@ -186,8 +188,16 @@ class MainWindow(QMainWindow):
             return
         super().closeEvent(event)
 
+    def remeasure_columns(self) -> None:
+        self._measure_min_widths()
+        self._clamp_to_minimums()
+        self.fill_name()
+
     def changeEvent(self, event) -> None:
         super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange, QEvent.Type.DevicePixelRatioChange):
+            if hasattr(self, "_min_widths"):
+                self.remeasure_columns()
         if (
             event.type() == QEvent.Type.WindowStateChange
             and self.isMinimized()
@@ -198,6 +208,11 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self.remeasure_columns()
+        handle = self.windowHandle()
+        if handle is not None and not getattr(self, "_screen_hooked", False):
+            self._screen_hooked = True
+            handle.screenChanged.connect(lambda _screen: self.remeasure_columns())
         self.model.refresh_times()
         self.time_timer.start()
 
@@ -212,26 +227,26 @@ class MainWindow(QMainWindow):
         header = self.header
         header.setSectionsMovable(True)
         header.setStretchLastSection(False)
-        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
-        fm = self.table.fontMetrics()
-        self._min_widths = {  # IP and MAC always show in full
-            COL_IP: fm.horizontalAdvance("255.255.255.255") + 2 * theme.PAD + 10,
-            COL_MAC: fm.horizontalAdvance("00:00:00:00:00:00") + 2 * theme.PAD + 10,
-        }
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)  # File Explorer style: only the dragged column changes
+        self.table.setHorizontalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._min_widths: dict[int, int] = {COL_NAME: NAME_MIN_WIDTH}
+        self._filling = False
+        self._viewport_width = -1
+        self._measure_min_widths()
         for col, width in DEFAULT_WIDTHS.items():
-            header.resizeSection(col, max(width, self._min_widths.get(col, 0)))
+            header.resizeSection(col, width)
         saved = state.load()
         widths = saved.get("widths")
         if isinstance(widths, dict):
             for key, width in widths.items():
                 if key.isdigit() and 0 <= int(key) < len(COLUMNS) and int(key) != COL_NAME \
-                        and isinstance(width, int) and 30 <= width <= 800:
+                        and isinstance(width, int) and 30 <= width <= 1000:
                     header.resizeSection(int(key), width)
-        for col, minimum in self._min_widths.items():
-            if header.sectionSize(col) < minimum:
-                header.resizeSection(col, minimum)
+        self._clamp_to_minimums()
         header.sectionResized.connect(self._enforce_min_width)
+        header.released.connect(lambda: self.fill_name(grow_only=True))
+        self.table.viewport().installEventFilter(self)
         order = saved.get("order")
         if isinstance(order, list) and sorted(order) == list(range(len(COLUMNS))):
             for visual, logical in enumerate(order):
@@ -242,10 +257,61 @@ class MainWindow(QMainWindow):
         else:
             self.table.sortByColumn(COL_STATUS, Qt.SortOrder.AscendingOrder)
 
+    def _measure_min_widths(self) -> None:
+        """IP and MAC must always show in full: measure with the font and margins actually in use now.
+
+        Measured after the table is polished (the stylesheet sets the font size) and again whenever
+        the font, style or screen scaling changes.
+        """
+        self.table.ensurePolished()
+        style = self.table.style()
+        text_margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, None, self.table) + 1
+        extra = 2 * theme.PAD + 2 * text_margin + 8
+        fm = QFontMetrics(self.table.font())
+        for col, sample in ((COL_IP, "255.255.255.255"), (COL_MAC, "00:00:00:00:00:00")):
+            self._min_widths[col] = max(fm.horizontalAdvance(sample) + extra, self.table.sizeHintForColumn(col))
+
+    def _clamp_to_minimums(self) -> None:
+        for col, minimum in self._min_widths.items():
+            if col != COL_NAME and self.header.sectionSize(col) < minimum:
+                self.header.resizeSection(col, minimum)
+        if self.header.sectionSize(COL_NAME) < NAME_MIN_WIDTH:
+            self.header.resizeSection(COL_NAME, NAME_MIN_WIDTH)
+
     def _enforce_min_width(self, col: int, _old: int, new: int) -> None:
         minimum = self._min_widths.get(col)
-        if minimum and new < minimum:
+        if minimum and new < minimum and not self._filling:
             self.header.resizeSection(col, minimum)
+
+    def fill_name(self, grow_only: bool = False) -> None:
+        """Give spare width to Name (never to the column being dragged).
+
+        After a drag it only grows (so widening a column pushes the ones to its right and, if needed,
+        shows a scrollbar, like File Explorer); on window resize it also shrinks back to fit.
+        """
+        if self._filling:
+            return
+        header = self.header
+        spare = self.table.viewport().width() - header.length()
+        name = header.sectionSize(COL_NAME)
+        target = name + spare
+        if grow_only and spare <= 0:
+            return
+        target = max(target, NAME_MIN_WIDTH)
+        if target != name:
+            self._filling = True
+            try:
+                header.resizeSection(COL_NAME, target)
+            finally:
+                self._filling = False
+
+    def eventFilter(self, obj, event) -> bool:
+        if obj is self.table.viewport() and event.type() == QEvent.Type.Resize:
+            width = self.table.viewport().width()
+            if width != self._viewport_width:  # not when only the horizontal scrollbar appeared (height change)
+                self._viewport_width = width
+                self.fill_name()
+        return super().eventFilter(obj, event)
 
     def save_ui_state(self) -> None:
         header = self.header

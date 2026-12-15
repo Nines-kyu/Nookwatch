@@ -377,3 +377,90 @@ def test_status_sort_puts_online_first(env):
     proxy.sort(models.COL_STATUS, Qt.SortOrder.AscendingOrder)
     macs = [proxy.index(r, models.COL_MAC).data() for r in range(proxy.rowCount())]
     assert macs == [PHONE, ROUTER, TV]  # online+new, online, offline
+
+
+def _shown_window(env, width=1500):
+    window = make_window(env)
+    window.resize(width, 660)
+    window.show()
+    QCoreApplication.processEvents()
+    return window
+
+
+def _widths(window):
+    return [window.header.sectionSize(c) for c in range(len(models.COLUMNS))]
+
+
+def test_resizing_a_column_only_changes_that_column(env):
+    window = _shown_window(env)
+    before = _widths(window)
+    owner_x = window.header.sectionViewportPosition(models.COL_OWNER)
+    window.header.resizeSection(models.COL_MAKER, before[models.COL_MAKER] + 120)
+    after = _widths(window)
+    assert after[models.COL_MAKER] == before[models.COL_MAKER] + 120
+    assert [a for i, a in enumerate(after) if i != models.COL_MAKER] == \
+        [b for i, b in enumerate(before) if i != models.COL_MAKER]  # Name did not give anything up
+    assert window.header.sectionViewportPosition(models.COL_OWNER) == owner_x + 120  # right side moves along
+    window.fill_name(grow_only=True)  # what happens on mouse release
+    assert _widths(window) == after
+    QCoreApplication.processEvents()
+    assert window.table.horizontalScrollBar().maximum() == 120  # total is wider than the list now
+    window.close()
+
+
+def test_narrowing_a_column_hands_spare_width_to_name(env):
+    window = _shown_window(env)
+    before = _widths(window)
+    window.header.resizeSection(models.COL_OWNER, before[models.COL_OWNER] - 30)
+    window.fill_name(grow_only=True)
+    after = _widths(window)
+    assert after[models.COL_NAME] == before[models.COL_NAME] + 30
+    assert after[models.COL_OWNER] == before[models.COL_OWNER] - 30
+    assert window.header.length() == window.table.viewport().width()
+    window.close()
+
+
+def test_window_resize_refits_name_within_its_minimum(env):
+    from nookwatch.ui.main_window import NAME_MIN_WIDTH
+
+    window = _shown_window(env, 1500)
+    wide_name = window.header.sectionSize(models.COL_NAME)
+    window.resize(1700, 660)
+    QCoreApplication.processEvents()
+    assert window.header.sectionSize(models.COL_NAME) > wide_name
+    assert window.header.length() == window.table.viewport().width()
+    window.resize(900, 660)
+    QCoreApplication.processEvents()
+    assert window.header.sectionSize(models.COL_NAME) == NAME_MIN_WIDTH  # never below its minimum
+    window.close()
+
+
+def test_ip_and_mac_fit_with_the_real_stylesheet_and_ignore_narrow_saved_widths(env):
+    from nookwatch.ui import state
+
+    app = QApplication.instance()
+    app.setStyleSheet(theme.stylesheet())  # the stylesheet sets the font size the columns must be measured with
+    try:
+        store, sweep, controller = env
+        scan(controller)
+        store.conn.execute("UPDATE devices SET last_ip = '255.255.255.255' WHERE mac = ?", (TV,))
+        store.conn.commit()
+        state.save({"widths": {str(models.COL_IP): 40, str(models.COL_MAC): 40}})
+        window = _shown_window(env, 1500)
+        window.reload()
+        QCoreApplication.processEvents()
+        delegate = window.table.itemDelegate()
+        row = next(r for r in range(window.proxy.rowCount()) if window.proxy.index(r, models.COL_MAC).data() == TV)
+        for col in (models.COL_IP, models.COL_MAC):
+            index = window.proxy.index(row, col)
+            option = QStyleOptionViewItem()
+            option.initFrom(window.table)
+            option.font = window.table.font()
+            option.text = index.data()
+            needed = delegate.sizeHint(option, index).width()
+            assert window.header.sectionSize(col) >= needed, (col, needed)
+        window.header.resizeSection(models.COL_IP, 30)
+        assert window.header.sectionSize(models.COL_IP) >= window._min_widths[models.COL_IP]
+        window.close()
+    finally:
+        app.setStyleSheet("")
