@@ -139,7 +139,7 @@ class DeviceTableModel(QAbstractTableModel):
     @staticmethod
     def _sort_key(d: Device, col: int):
         if col == COL_STATUS:
-            return (0 if d.online else 1, 0 if d.is_new else 1)
+            return (0 if d.online else 2) + (0 if d.is_new else 1)  # int: tuples don't compare reliably as QVariant
         if col == COL_IP:
             try:
                 return int(ipaddress.IPv4Address(d.last_ip))
@@ -193,7 +193,7 @@ class DeviceTableModel(QAbstractTableModel):
 
 
 class DeviceFilterProxy(QSortFilterProxyModel):
-    FILTERS = ["Online", "All", "New", "Unknown"]  # "Unknown" = not marked known
+    FILTERS = ["Online", "Offline", "All", "New", "Unknown"]  # "Unknown" = not marked known
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -204,12 +204,9 @@ class DeviceFilterProxy(QSortFilterProxyModel):
 
     def _change_filter(self, apply) -> None:
         apply()
-        # beginFilterChange/endFilterChange crashed intermittently here with a live sorted view
-        # attached (PySide6 6.12), so use the plain invalidation.
-        if hasattr(self, "invalidateRowsFilter"):  # Qt 6.10+, the non-deprecated spelling
-            self.invalidateRowsFilter()
-        else:
-            self.invalidateFilter()
+        # beginFilterChange/endFilterChange crashed intermittently with a live sorted view attached
+        # (PySide6 6.12), and invalidateFilter/invalidateRowsFilter are flagged deprecated, so use invalidate().
+        self.invalidate()
 
     def set_text(self, text: str) -> None:
         self._change_filter(lambda: setattr(self, "_text", text.strip().casefold()))
@@ -221,6 +218,8 @@ class DeviceFilterProxy(QSortFilterProxyModel):
         model = self.sourceModel()
         d: Device = model.device_at(source_row)
         if self.status == "Online" and not d.online:
+            return False
+        if self.status == "Offline" and d.online:
             return False
         if self.status == "New" and not d.is_new:
             return False

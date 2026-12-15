@@ -123,7 +123,7 @@ def test_window_shows_devices_after_scan(env):
     wait_until(lambda: window.scan_button.isEnabled())
     assert "3 devices answered" in window.scan_label.text()
     assert "via Wi-Fi" in window.scan_label.text()
-    assert chip_counts(window) == {"Online": 3, "All": 3, "New": 3, "Unknown": 3}
+    assert chip_counts(window) == {"Online": 3, "Offline": 0, "All": 3, "New": 3, "Unknown": 3}
     window.close()
 
 
@@ -211,7 +211,7 @@ def test_context_actions(env, monkeypatch):
     assert not store.device(PHONE).is_new
     window._set_known([store.device(TV)], True)
     assert store.device(TV).known
-    assert chip_counts(window) == {"Online": 3, "All": 3, "New": 1, "Unknown": 2}
+    assert chip_counts(window) == {"Online": 3, "Offline": 0, "All": 3, "New": 1, "Unknown": 2}
     window.close()
 
 
@@ -260,6 +260,8 @@ def test_chips_filter_the_table(env):
     assert window.proxy.rowCount() == 2
     window.chips["Online"].click()
     assert window.proxy.rowCount() == 3
+    window.chips["Offline"].click()
+    assert window.proxy.rowCount() == 0
     window.chips["All"].click()
     assert window.chips["All"].isChecked() and not window.chips["Online"].isChecked()
     window.close()
@@ -316,9 +318,62 @@ def test_column_layout_is_remembered(env):
 
 def test_default_columns_fit_without_horizontal_scrollbar(env):
     window = make_window(env)
-    window.resize(1240, 660)
+    window.resize(1500, 660)  # the offscreen platform's font is wider than Windows', so give it more room
     window.show()
     QCoreApplication.processEvents()
     assert not window.table.horizontalScrollBar().isVisible()
     assert window.header.sectionSize(models.COL_NAME) >= 190
     window.close()
+
+
+def test_ip_and_mac_columns_never_truncate(env):
+    from PySide6.QtGui import QFontMetrics
+
+    window = make_window(env)
+    window.resize(900, 500)
+    window.show()
+    fm = QFontMetrics(window.table.font())
+    for col, sample in ((models.COL_IP, "255.255.255.255"), (models.COL_MAC, "00:00:00:00:00:00")):
+        need = fm.horizontalAdvance(sample) + 2 * theme.PAD
+        assert window.header.sectionSize(col) >= need
+        window.header.resizeSection(col, 30)  # dragging narrower snaps back
+        assert window.header.sectionSize(col) >= need
+    window.close()
+
+
+def test_truncated_cells_get_a_full_text_tooltip(env, monkeypatch):
+    from PySide6.QtGui import QHelpEvent
+    from PySide6.QtWidgets import QToolTip
+
+    store, sweep, controller = env
+    window = make_window(env)
+    scan(controller)
+    store.update_device(TV, name="A very long device name that cannot possibly fit in the column")
+    window.reload()
+    window.show()
+    shown = []
+    monkeypatch.setattr(QToolTip, "showText", lambda pos, text, *a: shown.append(text))
+    row = next(r for r in range(window.proxy.rowCount()) if window.proxy.index(r, models.COL_MAC).data() == TV)
+    index = window.proxy.index(row, models.COL_NAME)
+    option = QStyleOptionViewItem()
+    option.rect = window.table.visualRect(index)
+    option.font = window.table.font()
+    ev = QHelpEvent(QEvent.Type.ToolTip, QPoint(5, 5), QPoint(5, 5))
+    delegate = window.table.itemDelegate()
+    assert delegate.helpEvent(ev, window.table, option, index)
+    assert shown == ["A very long device name that cannot possibly fit in the column"]
+    window.close()
+
+
+def test_status_sort_puts_online_first(env):
+    store, sweep, controller = env
+    scan(controller)
+    store.update_device(ROUTER, known=True)
+    model = models.DeviceTableModel(store)
+    model.reload()
+    model.device_at(_row_of(model, TV)).online = False
+    proxy = models.DeviceFilterProxy()
+    proxy.setSourceModel(model)
+    proxy.sort(models.COL_STATUS, Qt.SortOrder.AscendingOrder)
+    macs = [proxy.index(r, models.COL_MAC).data() for r in range(proxy.rowCount())]
+    assert macs == [PHONE, ROUTER, TV]  # online+new, online, offline

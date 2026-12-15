@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QApplication, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem
+from PySide6.QtWidgets import QApplication, QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QToolTip
 
 from nookwatch.core.storage import Device
 from nookwatch.ui import theme
-from nookwatch.ui.models import COL_KNOWN, COL_MAKER, COL_STATUS, DEVICE_ROLE
+from nookwatch.ui.models import COL_KNOWN, COL_MAKER, COL_NAME, COL_OWNER, COL_STATUS, COL_TYPE, DEVICE_ROLE
 
 
 def draw_pill(p: QPainter, x: float, cy: float, text: str, fg: str, bg: str, font: QFont) -> float:
@@ -124,6 +124,17 @@ class DeviceDelegate(QStyledItemDelegate):
             p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawPath(path)
         p.restore()
+
+    def helpEvent(self, event, view, option, index):
+        """Tooltip with the full text when a Name/Maker/Owner/Type cell is cut off."""
+        if event.type() == QEvent.Type.ToolTip and index.column() in (COL_NAME, COL_MAKER, COL_OWNER, COL_TYPE):
+            text = index.data(Qt.ItemDataRole.DisplayRole) or ""
+            available = option.rect.width() - 2 * theme.PAD
+            if text and QFontMetrics(option.font).horizontalAdvance(text) > available:
+                notes = index.data(Qt.ItemDataRole.ToolTipRole)
+                QToolTip.showText(event.globalPos(), text + (f"\n{notes}" if notes and notes != text else ""), view)
+                return True
+        return super().helpEvent(event, view, option, index)
 
     def editorEvent(self, event, model, option, index):
         if index.column() != COL_KNOWN:

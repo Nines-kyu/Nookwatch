@@ -46,8 +46,8 @@ RELATIVE_REFRESH_MS = 30_000  # only ticks while the window is visible
 
 # Default widths in px; Name takes whatever is left.
 DEFAULT_WIDTHS = {
-    COL_STATUS: 124, COL_IP: 108, COL_MAC: 140, COL_MAKER: 170, COL_OWNER: 88, COL_TYPE: 88,
-    COL_KNOWN: 80, COL_FIRST: 108, COL_LAST: 108,
+    COL_STATUS: 124, COL_IP: 108, COL_MAC: 140, COL_MAKER: 150, COL_OWNER: 84, COL_TYPE: 84,
+    COL_KNOWN: 76, COL_FIRST: 100, COL_LAST: 100,
 }
 
 
@@ -214,8 +214,13 @@ class MainWindow(QMainWindow):
         header.setStretchLastSection(False)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(COL_NAME, QHeaderView.ResizeMode.Stretch)
+        fm = self.table.fontMetrics()
+        self._min_widths = {  # IP and MAC always show in full
+            COL_IP: fm.horizontalAdvance("255.255.255.255") + 2 * theme.PAD + 10,
+            COL_MAC: fm.horizontalAdvance("00:00:00:00:00:00") + 2 * theme.PAD + 10,
+        }
         for col, width in DEFAULT_WIDTHS.items():
-            header.resizeSection(col, width)
+            header.resizeSection(col, max(width, self._min_widths.get(col, 0)))
         saved = state.load()
         widths = saved.get("widths")
         if isinstance(widths, dict):
@@ -223,6 +228,10 @@ class MainWindow(QMainWindow):
                 if key.isdigit() and 0 <= int(key) < len(COLUMNS) and int(key) != COL_NAME \
                         and isinstance(width, int) and 30 <= width <= 800:
                     header.resizeSection(int(key), width)
+        for col, minimum in self._min_widths.items():
+            if header.sectionSize(col) < minimum:
+                header.resizeSection(col, minimum)
+        header.sectionResized.connect(self._enforce_min_width)
         order = saved.get("order")
         if isinstance(order, list) and sorted(order) == list(range(len(COLUMNS))):
             for visual, logical in enumerate(order):
@@ -232,6 +241,11 @@ class MainWindow(QMainWindow):
             self.table.sortByColumn(sort[0], Qt.SortOrder(sort[1]))
         else:
             self.table.sortByColumn(COL_STATUS, Qt.SortOrder.AscendingOrder)
+
+    def _enforce_min_width(self, col: int, _old: int, new: int) -> None:
+        minimum = self._min_widths.get(col)
+        if minimum and new < minimum:
+            self.header.resizeSection(col, minimum)
 
     def save_ui_state(self) -> None:
         header = self.header
@@ -258,6 +272,7 @@ class MainWindow(QMainWindow):
         devices = [self.model.device_at(r) for r in range(self.model.rowCount())]
         counts = {
             "Online": sum(d.online for d in devices),
+            "Offline": sum(not d.online for d in devices),
             "All": len(devices),
             "New": sum(d.is_new for d in devices),
             "Unknown": sum(not d.known for d in devices),

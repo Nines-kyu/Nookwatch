@@ -1,6 +1,6 @@
 """The one place for colours, metrics and the application stylesheet.
 
-Dark neutral base, a single teal accent (the app icon's colour). Every text/background
+Dark neutral base, a single soft-blue accent (the app icon's colour). Every text/background
 pair that is actually used is checked against WCAG AA (4.5:1) in tests/test_theme.py.
 """
 
@@ -13,7 +13,7 @@ BG = "#1a1d21"  # window
 SURFACE = "#20242a"  # table rows
 SURFACE_ALT = "#252a31"  # alternating rows
 HOVER = "#2d343c"
-SELECTION = "#1b3f3c"  # teal tinted
+SELECTION = "#27304a"  # blue tinted
 HEADER_BG = "#1a1d21"
 BORDER = "#31373f"
 PILL_BG = "#323944"
@@ -21,11 +21,11 @@ PILL_BG = "#323944"
 # Text
 TEXT = "#e8ebef"
 TEXT_MUTED = "#a3acb8"  # secondary text, offline rows
-TEXT_ON_ACCENT = "#06201d"
+TEXT_ON_ACCENT = "#0e1524"
 
 # Accent and status
-ACCENT = "#26a69a"
-ACCENT_HOVER = "#33bcae"
+ACCENT = "#7AA2F7"  # soft blue
+ACCENT_HOVER = "#93b4fa"
 ONLINE = "#4cc38a"
 OFFLINE = "#8b94a0"
 
