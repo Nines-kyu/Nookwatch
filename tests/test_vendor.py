@@ -62,3 +62,28 @@ def test_bundled_list_is_present_and_usable():
     assert vendor.DATA_FILE.is_file()
     # Xerox holds 00:00:00 in the IEEE list; a stable entry to check the bundled file parses.
     assert "XEROX" in lookup("00:00:00:12:34:56").upper()
+
+
+def test_all_three_registry_tiers_are_in_the_bundled_list():
+    lengths = set()
+    with open(vendor.DATA_FILE, encoding="utf-8") as fh:
+        for line in fh:
+            prefix, sep, name = line.rstrip("\n").partition("\t")
+            assert sep and name, f"malformed line: {line!r}"
+            lengths.add(len(prefix))
+    assert lengths == {6, 7, 9}  # MA-L, MA-M, MA-S
+
+
+def test_each_tier_resolves_independently(oui_file):
+    # A MAC only matches the tier whose prefix it actually carries.
+    assert lookup("70:b3:d5:12:30:00", oui_file) == "Tiny Sensor Co"  # MA-S (9 digits)
+    assert lookup("70:b3:d5:12:40:00", oui_file) == "IEEE Registration Authority"  # sibling falls back to MA-L
+    assert lookup("8c:1f:64:10:00:00", oui_file) == "Medium Block Ltd"  # MA-M (7 digits)
+    assert lookup("8c:1f:64:20:00:00", oui_file) == "IEEE Registration Authority"
+
+
+def test_prefix_missing_from_every_tier_is_blank_not_an_error(oui_file):
+    # Real-world case: c0:4b:24 and a4:f4:db are not in the bundled list, so the maker stays blank
+    # (shown as "Unknown" in the UI) instead of being guessed from a neighbouring prefix.
+    assert lookup_many(["c0:4b:24:00:00:01", "a4:f4:db:00:00:01"], oui_file) == {
+        "c0:4b:24:00:00:01": "", "a4:f4:db:00:00:01": ""}
