@@ -73,10 +73,10 @@ def test_bad_ips_are_not_taken_as_addresses():
 
 def test_csv_with_header_reads_columns():
     csv_text = ("\ufeffHost Name,MAC,IP,Lease\r\n"
-                '"Navi\'s Phone",DA-11-22-33-44-55,192.168.1.101,3600\r\n'
+                '"Alex\'s Phone",DA-11-22-33-44-55,192.168.1.101,3600\r\n'
                 "Android,3C22FB000003,192.168.1.102,3600\r\n")
     assert triples(parse_csv(csv_text)) == [
-        ("Navi's Phone", "192.168.1.101", "da:11:22:33:44:55"),
+        ("Alex's Phone", "192.168.1.101", "da:11:22:33:44:55"),
         ("Android", "192.168.1.102", "3c:22:fb:00:00:03"),
     ]
 

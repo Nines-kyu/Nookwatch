@@ -25,14 +25,14 @@ def scan_at(store, minutes, *pairs):
 
 
 def test_merge_keeps_target_labels_and_aliases_the_source(store):
-    store.update_device(OLD_PHONE, name="Navi's phone", owner="Navi", notes="blue case", known=True)
+    store.update_device(OLD_PHONE, name="Alex's phone", owner="Alex", notes="blue case", known=True)
     scan_at(store, 10, ("192.168.1.1", ROUTER), ("192.168.1.5", LAPTOP), ("192.168.1.77", NEW_PHONE))
     store.update_device(NEW_PHONE, name="temp", notes="new one")
     store.merge_devices(NEW_PHONE, OLD_PHONE)
 
     assert store.device(NEW_PHONE) is None
     d = store.device(OLD_PHONE)
-    assert (d.name, d.owner, d.notes, d.known) == ("Navi's phone", "Navi", "blue case", True)  # target's labels
+    assert (d.name, d.owner, d.notes, d.known) == ("Alex's phone", "Alex", "blue case", True)  # target's labels
     assert (d.last_ip, d.online, d.last_seen) == ("192.168.1.77", True, T0 + timedelta(minutes=10))  # fresher MAC
     assert [a.alias_mac for a in store.aliases_of(OLD_PHONE)] == [NEW_PHONE]
     assert store.aliases() == {NEW_PHONE: OLD_PHONE} and store.canonical(NEW_PHONE) == OLD_PHONE
@@ -114,8 +114,8 @@ def test_forgetting_the_device_forgets_its_aliases(store):
 def test_names_follow_aliases(store):
     scan_at(store, 10, ("192.168.1.77", NEW_PHONE))
     store.merge_devices(NEW_PHONE, OLD_PHONE)
-    assert store.set_auto_name(NEW_PHONE, "Navis-iPhone", names.MDNS)  # a hit found under the alias MAC
-    assert store.device(OLD_PHONE).auto_name == "Navis-iPhone"
+    assert store.set_auto_name(NEW_PHONE, "Alex-iPhone", names.MDNS)  # a hit found under the alias MAC
+    assert store.device(OLD_PHONE).auto_name == "Alex-iPhone"
     assert NEW_PHONE in store.named_macs() and OLD_PHONE in store.named_macs()  # no NetBIOS query for it
 
 
@@ -139,9 +139,9 @@ def dev(store, mac, **changes):
 
 
 def test_suggests_same_name_across_private_macs(store):
-    store.update_device(OLD_PHONE, name="Navi's iPhone")
+    store.update_device(OLD_PHONE, name="Alex's iPhone")
     scan_at(store, 10, ("192.168.1.1", ROUTER), ("192.168.1.5", LAPTOP), ("192.168.1.77", NEW_PHONE))
-    store.set_auto_name(NEW_PHONE, "Navis-iPhone", names.MDNS)
+    store.set_auto_name(NEW_PHONE, "Alexs-iPhone", names.MDNS)
     devices = store.devices()
     by_mac = {d.mac: d for d in devices}
     assert [d.mac for d in merge.suggest(by_mac[NEW_PHONE], devices)] == [OLD_PHONE]
@@ -150,8 +150,8 @@ def test_suggests_same_name_across_private_macs(store):
 
 
 def test_no_suggestion_when_both_online_names_short_or_not_private(store):
-    store.update_device(OLD_PHONE, name="Navi's iPhone")
-    store.update_device(LAPTOP, name="Navis iPhone")  # same name; OLD_PHONE is private, LAPTOP is not
+    store.update_device(OLD_PHONE, name="Alex's iPhone")
+    store.update_device(LAPTOP, name="Alexs iPhone")  # same name; OLD_PHONE is private, LAPTOP is not
     scan_at(store, 10, ("192.168.1.10", OLD_PHONE), ("192.168.1.5", LAPTOP))
     devices = store.devices()
     by_mac = {d.mac: d for d in devices}

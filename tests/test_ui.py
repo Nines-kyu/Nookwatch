@@ -519,19 +519,19 @@ def test_import_dialog_previews_and_applies(env):
     assert not dialog.apply_button.isEnabled()
     dialog.text.setPlainText(
         f"Device Name\tIP\tMAC\n"
-        f"Navis-iPhone\t192.168.1.20\t{PHONE.upper().replace(':', '-')}\n"
+        f"Alex-iPhone\t192.168.1.20\t{PHONE.upper().replace(':', '-')}\n"
         f"Ghost\t192.168.1.99\t00:00:00:99:99:99\n"
         f"Telly\t192.168.1.100\t{TV}\n")
     dialog.refresh_preview()
     assert [(r.status, r.entry.hostname) for r in dialog.rows] == [
-        ("new", "Navis-iPhone"), ("new", "Telly"), ("skip", "Ghost")]
+        ("new", "Alex-iPhone"), ("new", "Telly"), ("skip", "Ghost")]
     assert dialog.table.rowCount() == 3
     assert "2 new" in dialog.summary.text() and "1 skipped" in dialog.summary.text()
     assert dialog.apply_button.isEnabled()
     assert store.device(PHONE).auto_name == ""  # nothing is written before Apply
     dialog.apply()
     assert dialog.applied == 2
-    assert store.device(PHONE).auto_name == "Navis-iPhone" and store.device(PHONE).auto_source == "import"
+    assert store.device(PHONE).auto_name == "Alex-iPhone" and store.device(PHONE).auto_source == "import"
     dialog.deleteLater()
 
 
@@ -629,7 +629,7 @@ def test_details_dialog_edits_and_shows_names_and_aliases(env, monkeypatch):
     assert not dialog.save_button.isEnabled() and dialog.unsaved.isHidden()
     # nothing is written until Save
     dialog.name.setText("Telly")
-    dialog.owner.setText("Navi")
+    dialog.owner.setText("Alex")
     dialog.type.setCurrentText("TV")
     dialog.star.setChecked(True)
     dialog.notes.setPlainText("hall")
@@ -637,7 +637,7 @@ def test_details_dialog_edits_and_shows_names_and_aliases(env, monkeypatch):
     assert store.device(TV).name == ""
     dialog.save()
     d = store.device(TV)
-    assert (d.name, d.owner, d.type, d.known, d.notes, d.auto_name) == ("Telly", "Navi", "TV", True, "hall",
+    assert (d.name, d.owner, d.type, d.known, d.notes, d.auto_name) == ("Telly", "Alex", "TV", True, "hall",
                                                                        "Living-Room-TV")
     assert dialog.changed
 
@@ -698,7 +698,7 @@ def test_merge_flow_from_the_window(env, monkeypatch):
     scan(controller)
     sweep.pairs.append(("192.168.1.77", NEW_PHONE))
     scan(controller)
-    store.update_device(PHONE, name="Navi's phone", notes="keep me")
+    store.update_device(PHONE, name="Alex's phone", notes="keep me")
     window = make_window(env)
     newcomer = window.model.device_at(row_of(window, NEW_PHONE))
 
@@ -714,7 +714,7 @@ def test_merge_flow_from_the_window(env, monkeypatch):
     assert window.merge_device(newcomer)
     assert window.model.rowCount() == 3
     d = store.device(PHONE)
-    assert d.name == "Navi's phone" and d.notes == "keep me" and d.last_ip == "192.168.1.20"  # seen together: own MAC wins
+    assert d.name == "Alex's phone" and d.notes == "keep me" and d.last_ip == "192.168.1.20"  # seen together: own MAC wins
     assert store.aliases() == {NEW_PHONE: PHONE}
 
     dialog = DeviceDetailsDialog(store, PHONE)
@@ -743,8 +743,8 @@ def test_merge_dialog_hints_come_first_and_filter_works(env):
     scan(controller)
     sweep.pairs.append(("192.168.1.77", NEW_PHONE))
     scan(controller)
-    store.set_auto_name(PHONE, "Navis-iPhone", names_mod.MDNS)
-    store.set_auto_name(NEW_PHONE, "Navis iPhone", names_mod.MDNS)
+    store.set_auto_name(PHONE, "Alex-iPhone", names_mod.MDNS)
+    store.set_auto_name(NEW_PHONE, "Alexs iPhone", names_mod.MDNS)
     devices = {d.mac: d for d in store.devices()}
     from nookwatch.core import merge
     others = [d for d in devices.values() if d.mac != NEW_PHONE]

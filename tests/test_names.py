@@ -21,7 +21,7 @@ def test_v1_database_keeps_names_as_custom_names(tmp_path):
     conn.executescript(storage.MIGRATIONS[0] + "PRAGMA user_version = 1;")
     conn.execute(
         "INSERT INTO devices (mac, last_ip, name, owner, first_seen, last_seen) VALUES (?, ?, ?, ?, ?, ?)",
-        (LAPTOP, "192.168.1.5", "Navi's laptop", "Navi", "2026-12-01T10:00:00+00:00", "2026-12-01T10:00:00+00:00"),
+        (LAPTOP, "192.168.1.5", "Alex's laptop", "Alex", "2026-12-01T10:00:00+00:00", "2026-12-01T10:00:00+00:00"),
     )
     conn.commit()
     conn.close()
@@ -29,8 +29,8 @@ def test_v1_database_keeps_names_as_custom_names(tmp_path):
     with Store(path) as s:
         assert s.schema_version == len(storage.MIGRATIONS)
         d = s.device(LAPTOP)
-        assert (d.name, d.owner, d.auto_name, d.auto_source) == ("Navi's laptop", "Navi", "", "")
-        assert d.display_name == "Navi's laptop" and not d.name_is_auto
+        assert (d.name, d.owner, d.auto_name, d.auto_source) == ("Alex's laptop", "Alex", "", "")
+        assert d.display_name == "Alex's laptop" and not d.name_is_auto
 
 
 def test_custom_name_wins_over_auto_name(store):

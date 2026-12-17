@@ -40,13 +40,13 @@ def test_raop_prefix_ipp_tag_and_id_like_names():
 
 def test_hostname_only_and_junk_are_handled():
     services = [
-        svc("_http", "Web Config", "Navis-iPhone.local.", addresses=("192.168.1.40",)),
+        svc("_http", "Web Config", "Alex-iPhone.local.", addresses=("192.168.1.40",)),
         svc("_workstation", "x", "localhost.local.", addresses=("192.168.1.41",)),
         svc("_workstation", "x", "192.168.1.42.local.", addresses=("192.168.1.42",)),
         svc("_airplay", "V6 only", "v6.local.", addresses=("fe80::1", "not-an-ip", "0.0.0.0")),
         svc("_airplay", "No address", "x.local.", addresses=()),
     ]
-    assert names_by_ip(services) == {"192.168.1.40": "Navis-iPhone"}
+    assert names_by_ip(services) == {"192.168.1.40": "Alex-iPhone"}
 
 
 def test_higher_scored_service_wins_regardless_of_order():

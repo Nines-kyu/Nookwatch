@@ -118,9 +118,9 @@ def test_cancelled_scan_does_not_count_misses(store):
 
 def test_editing(store):
     store.apply_scan(result(("192.168.1.30", LAPTOP)), lookup=FakeLookup())
-    store.update_device(LAPTOP, name="Navi's laptop", owner="Navi", type="Laptop", notes="work")
+    store.update_device(LAPTOP, name="Alex's laptop", owner="Alex", type="Laptop", notes="work")
     d = store.device(LAPTOP)
-    assert (d.name, d.owner, d.type, d.notes, d.known) == ("Navi's laptop", "Navi", "Laptop", "work", False)
+    assert (d.name, d.owner, d.type, d.notes, d.known) == ("Alex's laptop", "Alex", "Laptop", "work", False)
     store.update_device(LAPTOP, known=True)
     d = store.device(LAPTOP)
     assert d.known and d.acknowledged and not d.is_new

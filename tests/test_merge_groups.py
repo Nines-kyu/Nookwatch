@@ -36,7 +36,7 @@ def macs(group):
 def test_groups_share_a_name_and_need_two_devices_and_a_private_mac(store):
     groups = merge.name_groups(store.devices())
     assert len(groups) == 1 and macs(groups[0]) == sorted([A, B, C])
-    store.update_device(B, name="Navi's phone")  # a custom name moves it out of the group
+    store.update_device(B, name="Alex's phone")  # a custom name moves it out of the group
     assert macs(merge.name_groups(store.devices())[0]) == sorted([A, C])
     store.update_device(C, name="Other")
     assert merge.name_groups(store.devices()) == []  # one left: no group
@@ -67,7 +67,7 @@ def test_group_of_and_choose_main(store):
     assert first.mac in (A, B, C)
     store.update_device(C, known=True)
     assert merge.choose_main(merge.group_of(d, store.devices())).mac == C
-    store.update_device(B, owner="Navi")
+    store.update_device(B, owner="Alex")
     store.update_device(C, known=False)
     assert merge.choose_main(merge.group_of(d, store.devices())).mac == B
 
