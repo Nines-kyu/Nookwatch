@@ -50,6 +50,9 @@ class DeviceTableModel(QAbstractTableModel):
         self._devices = self.store.devices()
         self.endResetModel()
 
+    def devices(self) -> list[Device]:
+        return list(self._devices)
+
     def device_at(self, row: int) -> Device:
         return self._devices[row]
 

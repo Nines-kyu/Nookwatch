@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from nookwatch.core import merge
 from nookwatch.core.storage import DEVICE_TYPES, Device
 from nookwatch.ui import state, theme
 from nookwatch.ui.controller import Controller
@@ -136,11 +137,9 @@ class MainWindow(QMainWindow):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
         self.table.verticalHeader().setDefaultSectionSize(theme.ROW_HEIGHT)
-        self.table.setEditTriggers(
-            QAbstractItemView.EditTrigger.DoubleClicked
-            | QAbstractItemView.EditTrigger.EditKeyPressed
-            | QAbstractItemView.EditTrigger.SelectedClicked
-        )
+        # Double-click opens the details; F2 or "Rename" in the context menu edits the cell in place.
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.table.doubleClicked.connect(self._open_details_at)
         self.table.setItemDelegate(DeviceDelegate(self.table))
         self.table.setItemDelegateForColumn(COL_TYPE, TypeDelegate(self.table))
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -403,6 +402,42 @@ class MainWindow(QMainWindow):
         rows = {self.proxy.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()}
         return [self.model.device_at(r) for r in sorted(rows)]
 
+    def _open_details_at(self, index) -> None:
+        if index.column() == COL_KNOWN:  # the star toggles on a click; a quick second click shouldn't open anything
+            return
+        self.open_details(self.model.device_at(self.proxy.mapToSource(index).row()))
+
+    def open_details(self, device: Device) -> bool:
+        """Show the details dialog; returns True if anything was changed."""
+        from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+        dialog = DeviceDetailsDialog(self.controller.store, device.mac, self)
+        dialog.exec()
+        changed = dialog.changed
+        dialog.deleteLater()
+        if changed:
+            self.reload()
+            self.devices_edited.emit()
+        return changed
+
+    def merge_device(self, device: Device) -> bool:
+        from nookwatch.ui.merge_dialog import run_merge
+
+        if run_merge(self, self.controller.store, device.mac):
+            self.reload()
+            self.devices_edited.emit()
+            return True
+        return False
+
+    def unmerge_device(self, alias_mac: str) -> bool:
+        from nookwatch.ui.merge_dialog import run_unmerge
+
+        if run_unmerge(self, self.controller.store, alias_mac):
+            self.reload()
+            self.devices_edited.emit()
+            return True
+        return False
+
     def _context_menu(self, pos) -> None:
         devices = self.selected_devices()
         if not devices:
@@ -419,10 +454,42 @@ class MainWindow(QMainWindow):
             d = devices[0]
             menu.addAction("Copy IP", lambda: QGuiApplication.clipboard().setText(d.last_ip))
             menu.addAction("Copy MAC", lambda: QGuiApplication.clipboard().setText(d.mac))
+            menu.addAction("Details...", lambda: self.open_details(d))
+            menu.addAction("Rename", lambda: self._rename(d))
             menu.addAction("Edit notes...", lambda: self._edit_notes(d))
+            menu.addSeparator()
+            store = self.controller.store
+            others = [o for o in self.model.devices() if o.mac != d.mac]
+            hints = merge.suggest(d, others)
+            for h in hints[:2]:
+                menu.addAction(f"Merge into {h.display_name or h.mac} (same name)",
+                               lambda h=h: self._merge_into(d, h))
+            if others:
+                menu.addAction("Merge into...", lambda: self.merge_device(d))
+            for alias in store.aliases_of(d.mac):
+                menu.addAction(f"Unmerge {alias.alias_mac}", lambda a=alias.alias_mac: self.unmerge_device(a))
             menu.addSeparator()
         menu.addAction("Forget device" + ("s" if len(devices) > 1 else "") + "...", lambda: self._forget(devices))
         menu.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _rename(self, device: Device) -> None:
+        row = self.model.devices().index(device) if device in self.model.devices() else -1
+        if row >= 0:
+            index = self.proxy.mapFromSource(self.model.index(row, COL_NAME))
+            self.table.setCurrentIndex(index)
+            self.table.edit(index)
+
+    def _merge_into(self, source: Device, target: Device) -> None:
+        answer = QMessageBox.question(
+            self, "Merge devices",
+            f"Merge {source.display_name or source.mac} ({source.mac}) into {target.display_name or target.mac} "
+            f"({target.mac})? {target.display_name or target.mac} keeps its name, notes and history; "
+            f"{source.mac} becomes an alias. You can unmerge later.")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        self.controller.store.merge_devices(source.mac, target.mac)
+        self.reload()
+        self.devices_edited.emit()
 
     def _acknowledge(self, devices: list[Device]) -> None:
         self.controller.store.acknowledge(d.mac for d in devices)

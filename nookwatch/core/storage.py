@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -46,6 +47,18 @@ MIGRATIONS: list[str] = [
     """
     ALTER TABLE devices ADD COLUMN auto_name   TEXT NOT NULL DEFAULT '';
     ALTER TABLE devices ADD COLUMN auto_source TEXT NOT NULL DEFAULT '';
+    """,
+    # v3: merged devices. A private-MAC device that was merged keeps its old MAC as an alias of the target.
+    """
+    CREATE TABLE device_aliases (
+        alias_mac  TEXT PRIMARY KEY,
+        mac        TEXT NOT NULL REFERENCES devices(mac) ON DELETE CASCADE,
+        merged_at  TEXT NOT NULL,
+        last_ip    TEXT NOT NULL DEFAULT '',
+        last_seen  TEXT,
+        snapshot   TEXT NOT NULL DEFAULT '{}'  -- the merged device's row, so Unmerge can restore it
+    );
+    CREATE INDEX idx_device_aliases_mac ON device_aliases(mac);
     """,
 ]
 
@@ -114,6 +127,18 @@ class Device:
             missed_scans=row["missed_scans"], notified_at=parse_time(row["notified_at"]),
             acknowledged=bool(row["acknowledged"]), auto_name=row["auto_name"], auto_source=row["auto_source"],
         )
+
+
+@dataclass
+class Alias:
+    """A MAC that was merged into another device and still maps to it."""
+
+    alias_mac: str
+    mac: str  # the device it belongs to
+    merged_at: datetime
+    last_ip: str
+    last_seen: datetime | None
+    snapshot: dict
 
 
 @dataclass
@@ -204,6 +229,7 @@ class Store:
         name = " ".join(name.split())
         if not name:
             return False
+        mac = self.canonical(mac)
         row = self.conn.execute("SELECT auto_name, auto_source FROM devices WHERE mac = ?", (mac,)).fetchone()
         if row is None or (row["auto_name"] and not names.may_replace(row["auto_source"], source)):
             return False
@@ -215,8 +241,88 @@ class Store:
 
     def named_macs(self) -> set[str]:
         """Devices that already have a custom or an automatic name."""
-        rows = self.conn.execute("SELECT mac FROM devices WHERE name != '' OR auto_name != ''")
-        return {r["mac"] for r in rows}
+        rows = self.conn.execute(
+            "SELECT mac FROM devices WHERE name != '' OR auto_name != ''"
+            " UNION SELECT a.alias_mac FROM device_aliases a JOIN devices d ON d.mac = a.mac"
+            " WHERE d.name != '' OR d.auto_name != ''"
+        )
+        return {r[0] for r in rows}
+
+    # -------------------------------------------------------------- merging
+
+    def aliases(self) -> dict[str, str]:
+        """Every merged MAC mapped to the MAC of the device it belongs to."""
+        return {r["alias_mac"]: r["mac"] for r in self.conn.execute("SELECT alias_mac, mac FROM device_aliases")}
+
+    def canonical(self, mac: str) -> str:
+        row = self.conn.execute("SELECT mac FROM device_aliases WHERE alias_mac = ?", (mac,)).fetchone()
+        return row["mac"] if row else mac
+
+    def aliases_of(self, mac: str) -> list[Alias]:
+        rows = self.conn.execute("SELECT * FROM device_aliases WHERE mac = ? ORDER BY merged_at, alias_mac", (mac,))
+        return [
+            Alias(r["alias_mac"], r["mac"], parse_time(r["merged_at"]), r["last_ip"], parse_time(r["last_seen"]),
+                  json.loads(r["snapshot"] or "{}"))
+            for r in rows
+        ]
+
+    def merge_devices(self, source_mac: str, target_mac: str, now: datetime | None = None) -> None:
+        """Fold `source` into `target`: the target keeps its labels, known flag, notes and history.
+
+        The source's MAC becomes an alias of the target, so later sightings of either MAC update the
+        same device. The source's own row is kept in the alias (as a snapshot) so it can be unmerged.
+        """
+        if source_mac == target_mac:
+            raise ValueError("Can't merge a device into itself")
+        source, target = self.device(source_mac), self.device(target_mac)
+        if source is None or target is None:
+            raise ValueError("Both devices must exist to merge them")
+        row = dict(self.conn.execute("SELECT * FROM devices WHERE mac = ?", (source_mac,)).fetchone())
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO device_aliases (alias_mac, mac, merged_at, last_ip, last_seen, snapshot)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (source_mac, target_mac, _iso(now or utcnow()), source.last_ip, _iso(source.last_seen),
+                 json.dumps(row)),
+            )
+            # Aliases the source already had now point at the target.
+            self.conn.execute("UPDATE device_aliases SET mac = ? WHERE mac = ? AND alias_mac != ?",
+                              (target_mac, source_mac, source_mac))
+            self.conn.execute("DELETE FROM devices WHERE mac = ?", (source_mac,))  # (no alias rows point here now)
+            # The device was around since the earlier first sighting; if the merged MAC is the
+            # fresher one, its address and presence describe the device now.
+            self.conn.execute("UPDATE devices SET first_seen = ? WHERE mac = ?",
+                              (_iso(min(source.first_seen, target.first_seen)), target_mac))
+            if source.last_seen > target.last_seen:
+                self.conn.execute(
+                    "UPDATE devices SET last_ip = ?, last_seen = ?, online = ?, missed_scans = ? WHERE mac = ?",
+                    (source.last_ip, _iso(source.last_seen), int(source.online), source.missed_scans, target_mac),
+                )
+
+    def unmerge(self, alias_mac: str) -> Device:
+        """Split an alias back out into its own device, as it was when it was merged."""
+        row = self.conn.execute("SELECT * FROM device_aliases WHERE alias_mac = ?", (alias_mac,)).fetchone()
+        if row is None:
+            raise ValueError(f"{alias_mac} is not a merged MAC")
+        snap = json.loads(row["snapshot"] or "{}")
+        now = _iso(utcnow())
+        values = {
+            "mac": alias_mac, "last_ip": row["last_ip"] or snap.get("last_ip", ""), "vendor": snap.get("vendor"),
+            "private_mac": snap.get("private_mac", int(vendor.is_private_mac(alias_mac))),
+            "name": snap.get("name", ""), "owner": snap.get("owner", ""), "type": snap.get("type", ""),
+            "known": snap.get("known", 0), "notes": snap.get("notes", ""),
+            "first_seen": snap.get("first_seen") or now, "last_seen": row["last_seen"] or snap.get("last_seen") or now,
+            "online": 0, "missed_scans": 0, "notified_at": snap.get("notified_at"),
+            "acknowledged": snap.get("acknowledged", 1), "auto_name": snap.get("auto_name", ""),
+            "auto_source": snap.get("auto_source", ""),
+        }
+        with self.conn:
+            self.conn.execute("DELETE FROM device_aliases WHERE alias_mac = ?", (alias_mac,))
+            self.conn.execute(
+                f"INSERT INTO devices ({', '.join(values)}) VALUES ({', '.join('?' for _ in values)})",
+                tuple(values.values()),
+            )
+        return self.device(alias_mac)
 
     def acknowledge(self, macs: Iterable[str]) -> None:
         with self.conn:
@@ -259,31 +365,50 @@ class Store:
         """Record a scan: upsert sighted devices and count misses for the rest."""
         offline_after = max(1, offline_after)
         existing = {r["mac"]: r for r in self.conn.execute("SELECT mac, online, vendor FROM devices")}
-        need_vendor = [s.mac for s in result.sightings if s.mac not in existing or existing[s.mac]["vendor"] is None]
+        aliases = self.aliases()
+        # A sighting of a merged MAC counts as a sighting of the device it was merged into.
+        sightings = [(s, aliases.get(s.mac, s.mac)) for s in result.sightings]
+        # The device's own MAC is applied last so its address wins if both MACs answered in one scan.
+        sightings.sort(key=lambda pair: pair[0].mac == pair[1])
+        need_vendor = [m for s, m in sightings if s.mac == m and (m not in existing or existing[m]["vendor"] is None)]
         vendors = lookup(need_vendor) if need_vendor else {}
-        seen = {s.mac for s in result.sightings}
+        seen = {m for _s, m in sightings}
         outcome = ApplyOutcome(run_id=0)
+        came_online: set[str] = set()
 
         with self.conn:
-            for s in result.sightings:
+            for s, mac in sightings:
                 ts = _iso(s.seen_at)
-                maker = vendors.get(s.mac)
-                private = maker == vendor.PRIVATE_MAC or vendor.is_private_mac(s.mac)
+                if s.mac != mac:  # seen under a merged MAC
+                    if not existing[mac]["online"] and mac not in came_online:
+                        outcome.came_online.append(mac)
+                        came_online.add(mac)
+                    self.conn.execute(
+                        "UPDATE devices SET last_ip = ?, last_seen = ?, online = 1, missed_scans = 0 WHERE mac = ?",
+                        (s.ip, ts, mac),
+                    )
+                    self.conn.execute(
+                        "UPDATE device_aliases SET last_ip = ?, last_seen = ? WHERE alias_mac = ?", (s.ip, ts, s.mac)
+                    )
+                    continue
+                maker = vendors.get(mac)
+                private = maker == vendor.PRIVATE_MAC or vendor.is_private_mac(mac)
                 stored_vendor = "" if private else maker
-                if s.mac not in existing:
+                if mac not in existing:
                     self.conn.execute(
                         "INSERT INTO devices (mac, last_ip, vendor, private_mac, first_seen, last_seen, online)"
                         " VALUES (?, ?, ?, ?, ?, ?, 1)",
-                        (s.mac, s.ip, stored_vendor if stored_vendor is not None else "", int(private), ts, ts),
+                        (mac, s.ip, stored_vendor if stored_vendor is not None else "", int(private), ts, ts),
                     )
-                    outcome.new_devices.append(s.mac)
+                    outcome.new_devices.append(mac)
                 else:
-                    if not existing[s.mac]["online"]:
-                        outcome.came_online.append(s.mac)
+                    if not existing[mac]["online"] and mac not in came_online:
+                        outcome.came_online.append(mac)
+                        came_online.add(mac)
                     self.conn.execute(
                         "UPDATE devices SET last_ip = ?, last_seen = ?, online = 1, missed_scans = 0,"
                         " vendor = COALESCE(vendor, ?), private_mac = ? WHERE mac = ?",
-                        (s.ip, ts, stored_vendor, int(private), s.mac),
+                        (s.ip, ts, stored_vendor, int(private), mac),
                     )
 
             if not result.cancelled:

@@ -581,3 +581,137 @@ def test_controller_hands_the_named_devices_snapshot_to_the_sweep(env):
     store.update_device(PHONE, name="Phone")
     scan(controller)
     assert sweep.named_macs == {TV, PHONE}
+
+
+# ---------------------------------------------------------------- details, merge
+
+NEW_PHONE = "da:99:88:77:66:55"
+
+
+def row_of(window, mac):
+    return next(r for r in range(window.model.rowCount()) if window.model.device_at(r).mac == mac)
+
+
+def test_double_click_opens_details_and_f2_not_double_click_edits(env, monkeypatch):
+    from nookwatch.ui import details_dialog
+
+    store, sweep, controller = env
+    scan(controller)
+    window = make_window(env)
+    opened = []
+    monkeypatch.setattr(details_dialog.DeviceDetailsDialog, "exec", lambda self: opened.append(self.mac) or 0)
+    proxy_index = window.proxy.mapFromSource(window.model.index(row_of(window, TV), models.COL_NAME))
+    window.table.doubleClicked.emit(proxy_index)
+    assert opened == [TV]
+    star = window.proxy.mapFromSource(window.model.index(row_of(window, TV), models.COL_KNOWN))
+    window.table.doubleClicked.emit(star)
+    assert opened == [TV]  # the star column never opens details
+    from PySide6.QtWidgets import QAbstractItemView
+    assert window.table.editTriggers() == QAbstractItemView.EditTrigger.EditKeyPressed
+
+
+def test_details_dialog_edits_and_shows_names_and_aliases(env):
+    from nookwatch.core import names as names_mod
+    from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    store.set_auto_name(TV, "Living-Room-TV", names_mod.MDNS)
+    dialog = DeviceDetailsDialog(store, TV)
+    assert dialog.title.text() == "Living-Room-TV"
+    assert "mDNS" in dialog.auto_name.text() and dialog.name.text() == ""
+    assert dialog.name.placeholderText() == "Living-Room-TV"
+    assert dialog.alias_box.isHidden() is False  # other devices exist, so merging is offered
+    assert dialog.alias_list.isHidden()
+    dialog.name.setText("Telly")
+    dialog.owner.setText("Navi")
+    dialog.type.setCurrentText("TV")
+    dialog.known.setChecked(True)
+    dialog.notes.setPlainText("hall")
+    dialog.save()
+    d = store.device(TV)
+    assert (d.name, d.owner, d.type, d.known, d.notes, d.auto_name) == ("Telly", "Navi", "TV", True, "hall",
+                                                                       "Living-Room-TV")
+    assert dialog.changed
+    dialog.deleteLater()
+
+
+def test_merge_flow_from_the_window(env, monkeypatch):
+    from nookwatch.ui import merge_dialog
+    from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    sweep.pairs.append(("192.168.1.77", NEW_PHONE))
+    scan(controller)
+    store.update_device(PHONE, name="Navi's phone", notes="keep me")
+    window = make_window(env)
+    newcomer = window.model.device_at(row_of(window, NEW_PHONE))
+
+    def pick_phone(self):
+        assert self.source.mac == NEW_PHONE and self.list.count() == 3
+        for i in range(self.list.count()):
+            if self.list.item(i).data(Qt.ItemDataRole.UserRole) == PHONE:
+                self.list.setCurrentRow(i)
+        self.accept()
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(merge_dialog.MergeDialog, "exec", pick_phone)
+    assert window.merge_device(newcomer)
+    assert window.model.rowCount() == 3
+    d = store.device(PHONE)
+    assert d.name == "Navi's phone" and d.notes == "keep me" and d.last_ip == "192.168.1.20"  # seen together: own MAC wins
+    assert store.aliases() == {NEW_PHONE: PHONE}
+
+    dialog = DeviceDetailsDialog(store, PHONE)
+    assert dialog.alias_list.count() == 1 and NEW_PHONE in dialog.alias_list.item(0).text()
+    assert not dialog.alias_list.isHidden()
+    monkeypatch.setattr(merge_dialog, "run_unmerge", lambda parent, st, mac, ask=True: st.unmerge(mac) and True)
+    import nookwatch.ui.details_dialog as dd
+    monkeypatch.setattr(dd, "run_unmerge", merge_dialog.run_unmerge)
+    dialog.unmerge_selected()
+    assert store.aliases() == {} and store.device(NEW_PHONE) is not None
+    dialog.deleteLater()
+
+
+def test_merge_dialog_hints_come_first_and_filter_works(env):
+    from nookwatch.core import names as names_mod
+    from nookwatch.ui.merge_dialog import MergeDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    sweep.pairs.append(("192.168.1.77", NEW_PHONE))
+    scan(controller)
+    store.set_auto_name(PHONE, "Navis-iPhone", names_mod.MDNS)
+    store.set_auto_name(NEW_PHONE, "Navis iPhone", names_mod.MDNS)
+    devices = {d.mac: d for d in store.devices()}
+    from nookwatch.core import merge
+    others = [d for d in devices.values() if d.mac != NEW_PHONE]
+    # Both phones are online here, so no automatic hint; offer one explicitly to test ordering.
+    dialog = MergeDialog(devices[NEW_PHONE], others, hints=[devices[PHONE]])
+    assert dialog.list.item(0).data(Qt.ItemDataRole.UserRole) == PHONE
+    assert dialog.list.item(0).text().startswith("Suggested")
+    dialog.search.setText("192.168.1.100")
+    visible = [dialog.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(dialog.list.count())
+               if not dialog.list.item(i).isHidden()]
+    assert visible == [TV]
+    assert merge.suggest(devices[NEW_PHONE], others) == []  # both online: never suggested
+    dialog.deleteLater()
+
+
+def test_context_hint_merge_asks_for_confirmation(env, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    store, sweep, controller = env
+    scan(controller)
+    sweep.pairs.append(("192.168.1.77", NEW_PHONE))
+    scan(controller)
+    window = make_window(env)
+    source = window.model.device_at(row_of(window, NEW_PHONE))
+    target = window.model.device_at(row_of(window, PHONE))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    window._merge_into(source, target)
+    assert store.aliases() == {}  # nothing happens without a yes
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
+    window._merge_into(source, target)
+    assert store.aliases() == {NEW_PHONE: PHONE}

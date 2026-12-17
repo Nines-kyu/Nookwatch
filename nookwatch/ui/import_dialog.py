@@ -115,7 +115,7 @@ class ImportNamesDialog(QDialog):
     def refresh_preview(self) -> None:
         self._timer.stop()
         entries = self.entries()
-        self.rows = importer.preview(entries, self.store.devices())
+        self.rows = importer.preview(entries, self.store.devices(), self.store.aliases())
         self.table.setRowCount(len(self.rows))
         muted = QBrush(QColor(theme.TEXT_MUTED))
         accent = QBrush(QColor(theme.ACCENT))
