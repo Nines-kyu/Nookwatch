@@ -64,8 +64,8 @@ def test_set_auto_name_edge_cases(store):
     assert not store.set_auto_name(ROUTER, "Spaced out", names.MDNS)  # unchanged
 
 
-def test_unnamed_macs(store):
-    assert store.unnamed_macs() == {ROUTER, PHONE}
+def test_named_macs(store):
+    assert store.named_macs() == set()
     store.set_auto_name(ROUTER, "r", names.MDNS)
     store.update_device(PHONE, name="Phone")
-    assert store.unnamed_macs() == set()
+    assert store.named_macs() == {ROUTER, PHONE}

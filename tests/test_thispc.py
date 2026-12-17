@@ -46,12 +46,12 @@ def test_scan_cycle_stores_this_pc_name(monkeypatch):
     monkeypatch.setattr(service.scanner, "scan",
                         lambda info, **kw: scan(info, send_arp=silent_arp, read_arp_table=lambda: [], **kw))
     with Store() as store:
-        cycle, outcome = service.run_once(store, Settings(mdns_enabled=False))
+        cycle, outcome = service.run_once(store, Settings(mdns_enabled=False, netbios_enabled=False))
         d = store.device(WIFI_MAC)
         assert (d.display_name, d.auto_source, d.last_ip, d.online) == ("This PC (NAVI-PC)", names.THIS_PC,
                                                                       "192.168.1.50", True)
         assert outcome.new_devices.count(WIFI_MAC) == 1
         store.update_device(WIFI_MAC, name="Desktop")  # a custom name still wins
-        service.record(store, cycle, Settings(mdns_enabled=False))
+        service.record(store, cycle, Settings(mdns_enabled=False, netbios_enabled=False))
         assert store.device(WIFI_MAC).display_name == "Desktop"
         assert store.device(WIFI_MAC).auto_name == "This PC (NAVI-PC)"

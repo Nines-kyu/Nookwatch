@@ -1,7 +1,7 @@
 import pytest
 
 from nookwatch import cli
-from nookwatch.core import mdns, win32
+from nookwatch.core import mdns, netbios, win32
 from nookwatch.core.storage import Store
 from nookwatch.core.win32 import NLNS_REACHABLE, AdapterInfo, ArpEntry
 
@@ -13,6 +13,7 @@ REPLIES = {"192.168.1.1": "00:00:00:33:44:01", "192.168.1.20": "da:11:22:33:44:0
 @pytest.fixture
 def fake_network(monkeypatch):
     monkeypatch.setattr(mdns, "zeroconf_backend", lambda *_a: [])  # no real mDNS browse
+    monkeypatch.setattr(netbios, "udp_sender", lambda *_a: None)  # nobody answers NetBIOS
     monkeypatch.setattr(win32, "list_adapters", lambda: [WIFI])
     monkeypatch.setattr(win32, "send_arp", lambda ip: REPLIES.get(ip))
     monkeypatch.setattr(win32, "read_arp_table",

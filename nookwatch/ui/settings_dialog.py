@@ -48,12 +48,16 @@ class SettingsDialog(QDialog):
         self.mdns.setToolTip("Listens on UDP port 5353 for a few seconds during a scan, then closes it again.\n"
                              "Windows Firewall may ask about this once.")
         self.mdns.setChecked(settings.mdns_enabled)
+        self.netbios = QCheckBox("Ask devices that still have no name for their NetBIOS name")
+        self.netbios.setToolTip("A tiny UDP query (port 137) to devices without a name, only during a scan.")
+        self.netbios.setChecked(settings.netbios_enabled)
 
         watch = QFormLayout()
         watch.addRow("Scan every", self.interval)
         watch.addRow("Mark offline after", self.offline_after)
         watch.addRow(self.notify)
         watch.addRow(self.mdns)
+        watch.addRow(self.netbios)
         watch_box = QGroupBox("Watching")
         watch_box.setLayout(watch)
 
@@ -128,6 +132,7 @@ class SettingsDialog(QDialog):
         settings.offline_after_missed = self.offline_after.value()
         settings.notify_new_devices = self.notify.isChecked()
         settings.mdns_enabled = self.mdns.isChecked()
+        settings.netbios_enabled = self.netbios.isChecked()
         adapter = self.adapter.currentText().strip()
         settings.adapter_override = "" if adapter in ("", AUTO) else adapter
         subnet = self.subnet.text().strip()

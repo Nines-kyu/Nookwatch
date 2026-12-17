@@ -53,8 +53,9 @@ class FakeSweep:
         self.error: Exception | None = None
         self.calls = 0
 
-    def __call__(self, settings, stop=None):
+    def __call__(self, settings, stop=None, named_macs=()):
         self.calls += 1
+        self.named_macs = frozenset(named_macs)
         if self.error:
             raise self.error
         now = datetime.now(timezone.utc)
@@ -568,3 +569,15 @@ def test_main_window_import_button_applies_names(env, monkeypatch):
     row = next(r for r in range(window.model.rowCount()) if window.model.device_at(r).mac == TV)
     assert window.model.index(row, models.COL_NAME).data() == "Telly"
     assert "Imported 1 device name" in window.scan_label.text()
+
+
+def test_controller_hands_the_named_devices_snapshot_to_the_sweep(env):
+    from nookwatch.core import names as names_mod
+
+    store, sweep, controller = env
+    scan(controller)
+    assert sweep.named_macs == frozenset()
+    store.set_auto_name(TV, "Telly", names_mod.MDNS)
+    store.update_device(PHONE, name="Phone")
+    scan(controller)
+    assert sweep.named_macs == {TV, PHONE}

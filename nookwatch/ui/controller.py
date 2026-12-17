@@ -36,7 +36,7 @@ class ScanRunner(QObject):
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self, settings: Settings) -> bool:
+    def start(self, settings: Settings, named_macs: frozenset[str] = frozenset()) -> bool:
         if self.running:
             return False
         self._stop = threading.Event()
@@ -45,7 +45,7 @@ class ScanRunner(QObject):
 
         def work() -> None:
             try:
-                cycle = self._sweep_fn(settings, stop=stop)
+                cycle = self._sweep_fn(settings, stop=stop, named_macs=named_macs)
             except Exception as exc:  # reported to the UI, not raised on a dead thread
                 log.exception("Scan failed")
                 self._error.emit(str(exc) or type(exc).__name__, started)
@@ -84,7 +84,7 @@ class Controller(QObject):
         return self._busy
 
     def scan_now(self) -> bool:
-        if self._busy or not self.runner.start(self.settings):
+        if self._busy or not self.runner.start(self.settings, frozenset(self.store.named_macs())):
             return False
         self._busy = True
         self.scan_started.emit()

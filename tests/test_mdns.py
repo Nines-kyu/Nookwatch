@@ -180,20 +180,20 @@ def test_sweep_maps_mdns_names_to_macs_and_keeps_going_when_browse_fails(monkeyp
         seen["interface"] = interface_ip
         return {"192.168.1.30": "Living Room TV", "192.168.1.77": "not on the list"}
 
-    cycle = service.sweep(Settings(), mdns_browse=fake_browse)
+    cycle = service.sweep(Settings(netbios_enabled=False), mdns_browse=fake_browse)
     assert seen["interface"] == INFO.ip
     by_source = {(h.mac, h.source): h.name for h in cycle.names}
     assert by_source[("00:00:00:33:44:10", names.MDNS)] == "Living Room TV"
     assert len([h for h in cycle.names if h.source == names.MDNS]) == 1
     assert any(h.source == names.THIS_PC for h in cycle.names)
 
-    disabled = service.sweep(Settings(mdns_enabled=False), mdns_browse=fake_browse)
+    disabled = service.sweep(Settings(mdns_enabled=False, netbios_enabled=False), mdns_browse=fake_browse)
     assert not any(h.source == names.MDNS for h in disabled.names)
 
     def failing_browse(interface_ip, stop):
         return mdns.browse(interface_ip, stop=stop, backend=lambda *a: (_ for _ in ()).throw(OSError("firewall")))
 
-    cycle = service.sweep(Settings(), mdns_browse=failing_browse)
+    cycle = service.sweep(Settings(netbios_enabled=False), mdns_browse=failing_browse)
     assert len(cycle.result.sightings) == 4 and not any(h.source == names.MDNS for h in cycle.names)
 
 

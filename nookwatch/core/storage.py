@@ -213,9 +213,9 @@ class Store:
             self.conn.execute("UPDATE devices SET auto_name = ?, auto_source = ? WHERE mac = ?", (name, source, mac))
         return True
 
-    def unnamed_macs(self) -> set[str]:
-        """Devices with neither a custom nor an automatic name."""
-        rows = self.conn.execute("SELECT mac FROM devices WHERE name = '' AND auto_name = ''")
+    def named_macs(self) -> set[str]:
+        """Devices that already have a custom or an automatic name."""
+        rows = self.conn.execute("SELECT mac FROM devices WHERE name != '' OR auto_name != ''")
         return {r["mac"] for r in rows}
 
     def acknowledge(self, macs: Iterable[str]) -> None:
