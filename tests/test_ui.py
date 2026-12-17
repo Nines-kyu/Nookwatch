@@ -507,3 +507,64 @@ def test_auto_names_are_muted_and_never_edited_into_custom_names(env):
     assert "Living-Room-TV" in idx.data(Qt.ItemDataRole.ToolTipRole)
     window.proxy.set_text("living-room")  # the filter finds auto names too
     assert window.proxy.rowCount() == 1
+
+
+def test_import_dialog_previews_and_applies(env):
+    from nookwatch.ui.import_dialog import ImportNamesDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    dialog = ImportNamesDialog(store)
+    assert not dialog.apply_button.isEnabled()
+    dialog.text.setPlainText(
+        f"Device Name\tIP\tMAC\n"
+        f"Navis-iPhone\t192.168.1.20\t{PHONE.upper().replace(':', '-')}\n"
+        f"Ghost\t192.168.1.99\t00:00:00:99:99:99\n"
+        f"Telly\t192.168.1.100\t{TV}\n")
+    dialog.refresh_preview()
+    assert [(r.status, r.entry.hostname) for r in dialog.rows] == [
+        ("new", "Navis-iPhone"), ("new", "Telly"), ("skip", "Ghost")]
+    assert dialog.table.rowCount() == 3
+    assert "2 new" in dialog.summary.text() and "1 skipped" in dialog.summary.text()
+    assert dialog.apply_button.isEnabled()
+    assert store.device(PHONE).auto_name == ""  # nothing is written before Apply
+    dialog.apply()
+    assert dialog.applied == 2
+    assert store.device(PHONE).auto_name == "Navis-iPhone" and store.device(PHONE).auto_source == "import"
+    dialog.deleteLater()
+
+
+def test_import_dialog_loads_csv_and_reports_junk(env, tmp_path):
+    from nookwatch.ui.import_dialog import ImportNamesDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    dialog = ImportNamesDialog(store)
+    csv_file = tmp_path / "clients.csv"
+    csv_file.write_text(f"Hostname,MAC Address,IP Address\nTelly,{TV},192.168.1.100\n", encoding="utf-8")
+    assert dialog.load_file(str(csv_file))
+    assert [r.entry.hostname for r in dialog.rows] == ["Telly"]
+    assert not dialog.load_file(str(tmp_path / "missing.csv"))
+    dialog.text.setPlainText("nothing useful here")
+    dialog.refresh_preview()
+    assert "No hostname" in dialog.summary.text() and not dialog.apply_button.isEnabled()
+    dialog.deleteLater()
+
+
+def test_main_window_import_button_applies_names(env, monkeypatch):
+    from nookwatch.ui import import_dialog
+
+    store, sweep, controller = env
+    scan(controller)
+    window = make_window(env)
+
+    def fake_exec(self):
+        self.text.setPlainText(f"Telly 192.168.1.100 {TV}")
+        self.apply()
+        return self.DialogCode.Accepted
+
+    monkeypatch.setattr(import_dialog.ImportNamesDialog, "exec", fake_exec)
+    assert window.import_names() == 1
+    row = next(r for r in range(window.model.rowCount()) if window.model.device_at(r).mac == TV)
+    assert window.model.index(row, models.COL_NAME).data() == "Telly"
+    assert "Imported 1 device name" in window.scan_label.text()

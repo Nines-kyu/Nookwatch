@@ -109,6 +109,10 @@ class MainWindow(QMainWindow):
         self.filter_edit.setMinimumWidth(300)
         self.filter_edit.textChanged.connect(self.proxy.set_text)
         bar.addWidget(self.filter_edit)
+        self.import_button = QPushButton("Import names...")
+        self.import_button.setToolTip("Name devices from a list copied out of your router")
+        self.import_button.clicked.connect(self.import_names)
+        bar.addWidget(self.import_button)
         self.settings_button = QPushButton("Settings")
         self.settings_button.clicked.connect(self.settings_requested)
         bar.addWidget(self.settings_button)
@@ -378,6 +382,20 @@ class MainWindow(QMainWindow):
         where = f" on {run.network}" if run.network else ""
         via = f" via {info.adapter_name}" if info and info.adapter_name else ""
         return f"Last scan {when}{where}{via}: {run.devices_found} devices answered"
+
+    def import_names(self) -> int:
+        """Open the router-list import dialog; returns how many names were applied."""
+        from nookwatch.ui.import_dialog import ImportNamesDialog
+
+        dialog = ImportNamesDialog(self.controller.store, self)
+        applied = 0
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            applied = dialog.applied
+            self.reload()
+            self.scan_label.setText(f"Imported {applied} device name{'s' if applied != 1 else ''}")
+            self.devices_edited.emit()
+        dialog.deleteLater()
+        return applied
 
     # -------------------------------------------------------------- context menu
 
