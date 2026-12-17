@@ -4,8 +4,41 @@ A small personal Windows app that watches the home network: it sweeps the local
 subnet, keeps a list of the devices it has seen, and tells you when something new
 shows up.
 
+![Nookwatch main window](docs/images/main-window.png)
+
 Windows 10/11 only. No admin rights and no Npcap needed: discovery uses the
 Win32 `SendARP` and `GetIpNetTable2` calls from `iphlpapi.dll`.
+
+## Install
+
+Download one of these from the [Releases](../../releases) page:
+
+- **`Nookwatch-Setup-<version>.exe`** - the installer. Per-user (no admin rights), adds a Start Menu
+  entry, optionally a desktop shortcut and "Start with Windows", and upgrades in place.
+- **`Nookwatch-<version>-portable.zip`** - unzip anywhere and run `Nookwatch.exe`. Nothing is installed.
+
+The downloads are **not code-signed**, so Windows SmartScreen may warn about them: click **More info**,
+then **Run anyway**. Each release lists SHA-256 checksums (`SHA256SUMS.txt`) so you can check the files
+(`Get-FileHash <file>` in PowerShell).
+
+## What Nookwatch does on your network
+
+In plain words, and nothing more than this:
+
+- **ARP sweep.** On every scan (every 5 minutes by default, set in Settings) it sends an ARP request, using
+  the Windows `SendARP` call, to each address in your local subnet and notes which ones answer. It only scans
+  the subnet your PC is on (a /24 at most for big networks), never other networks and never the internet.
+- **mDNS browse (optional).** After each scan it listens for Bonjour/mDNS announcements for about four
+  seconds (UDP port 5353, local multicast only) to learn friendly device names. You can switch it off in Settings.
+- **NetBIOS name query (optional).** Only for devices that still have no name, it sends a small NetBIOS
+  node-status query (UDP port 137) straight to that device. You can switch it off in Settings.
+- **Maker names are offline.** The IEEE vendor (OUI) list is bundled with the app and looked up locally.
+- **No internet access, no telemetry, no accounts.** Nookwatch never connects to any server and nothing
+  leaves your PC. Everything it knows is stored locally in `%APPDATA%\Nookwatch` (a SQLite database plus
+  small settings files). Deleting that folder removes it all.
+- **No admin rights and no Npcap/WinPcap.** It uses ordinary Windows network calls.
+- **Firewall prompt.** Windows may ask once whether Nookwatch may use the network. That prompt is for the
+  mDNS step; allow **Private networks** only. If you decline, mDNS is skipped and the scan works as before.
 
 ## Layout
 
@@ -36,12 +69,16 @@ Data (SQLite database, settings) is stored in `%APPDATA%\Nookwatch`.
 
 Dark theme with one soft-blue accent (all colours live in `nookwatch/ui/theme.py`). The chips above
 the table (Online / All / New / Unknown) are the status filter; "Unknown" means not marked known.
-New devices get a "New" pill and an accent bar on the row's left edge. Click the star to mark a
+New devices get a "New" pill and an accent bar on the row's left edge (the **New** chip shows just those). Click the star to mark a
 device as known. Times are relative, with the full timestamp in the tooltip. Column widths, order
 and sort are remembered in `ui_state.json` next to the database.
 
+![The New filter](docs/images/new-devices.png)
+
 Double-click a row for the device details (names and where they came from, other MACs, notes,
 first/last seen and online history). F2 or "Rename" in the right-click menu edits the name in place.
+
+![Device details with a merged device and its history](docs/images/device-details.png)
 
 ## Names
 
@@ -70,6 +107,8 @@ needs a name plus its IP and/or MAC (any separator or case). You can also open a
 shows which device each line matched and whether the name is new, changed or skipped; nothing is stored until
 you press Apply. No router login is used and nothing is stored from the router besides the names.
 
+![Import names preview](docs/images/import-names.png)
+
 ## Merging devices
 
 Phones with private (randomised) MACs show up as a new device whenever the MAC changes. Right-click >
@@ -86,6 +125,10 @@ Each device's online/offline sessions are recorded and shown in its details as a
 of stretching across the gap. History and old scan runs older than the retention setting (default 90 days)
 are deleted after each scan.
 
+## Settings
+
+![Settings](docs/images/settings.png)
+
 ## Start with Windows
 
 Settings > "Start with Windows" adds a per-user `Nookwatch` value under
@@ -93,10 +136,34 @@ Settings > "Start with Windows" adds a per-user `Nookwatch` value under
 tray. Unticking it removes that value again; nothing else is changed. The installed app registers its own
 `Nookwatch.exe` and repoints the value at start-up if the folder changed (a run from source never does that).
 
-## Packaging
+## Refreshing the vendor list
 
-Needs the dev dependencies (`uv sync`; Nuitka is in the dev group) and, for the installer,
-[Inno Setup 6](https://jrsoftware.org/isinfo.php). Nuitka downloads its own C compiler on first use.
+A maintainer step, not part of the app: this script downloads the IEEE registry once and rewrites the bundled
+list. The app itself never goes online.
+
+```powershell
+uv run python scripts/update_oui.py
+```
+
+## Build from source
+
+Needs Windows, [uv](https://docs.astral.sh/uv/) and Python 3.13 (uv installs it from `.python-version`).
+
+```powershell
+uv sync                 # create .venv and install dependencies (including the dev group)
+uv run pytest           # run the test suite
+uv run nookwatch scan   # one sweep, printed as a table
+uv run nookwatch devices
+uv run nookwatch-gui    # desktop app (add --minimized to start in the tray)
+```
+
+`nookwatch scan` also takes `--subnet CIDR`, `--adapter NAME` and `--no-save`.
+Dependencies: PySide6 and [zeroconf](https://pypi.org/project/zeroconf/) (mDNS); Nuitka is a dev dependency.
+
+### Packaging
+
+Needs the dev dependencies and, for the installer, [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+Nuitka downloads its own C compiler on first use.
 
 ```powershell
 scripts\build.ps1             # dist\Nookwatch\ and dist\Nookwatch-<version>-portable.zip
@@ -111,24 +178,22 @@ asks whether to keep the device database and settings in `%APPDATA%\Nookwatch`.
 Both use the AppUserModelID `NaviRosca.Nookwatch`, so notifications are titled "Nookwatch".
 `packaging/nookwatch.ico` is rendered from the in-code logo by `scripts/make_icon.py`.
 
-## Refreshing the vendor list
+The README screenshots are rendered from made-up devices in a temporary database by
+`uv run python scripts/screenshots.py` (it never touches your real data).
 
-```powershell
-uv run python scripts/update_oui.py
-```
+### Releasing
 
-## Development
+1. Bump `version` in `pyproject.toml` (and `__version__` in `nookwatch/__init__.py`), commit.
+2. Tag it: `git tag vX.Y.Z`, then `git push origin vX.Y.Z`.
+3. The **Release** workflow (`.github/workflows/release.yml`) runs the tests, builds the installer and the
+   portable zip, and creates a **draft** GitHub release with both files and `SHA256SUMS.txt`. It fails if the
+   tag doesn't match the version in `pyproject.toml`.
+4. Review the draft on the Releases page, edit the notes if needed, and publish.
 
-Uses [uv](https://docs.astral.sh/uv/).
+The workflow can also be started by hand (Actions > Release > Run workflow) as a dry run: it builds and keeps
+the files as a workflow artifact but creates no release.
 
-```powershell
-uv sync                 # create .venv and install dependencies
-uv run pytest           # run the test suite
-uv run nookwatch scan   # one sweep, printed as a table
-uv run nookwatch devices
-uv run nookwatch-gui    # desktop app (add --minimized to start in the tray)
-```
+## License
 
-Dependencies: PySide6 and [zeroconf](https://pypi.org/project/zeroconf/) (mDNS).
-
-`nookwatch scan` also takes `--subnet CIDR`, `--adapter NAME` and `--no-save`.
+[MIT](LICENSE) - Copyright (c) 2026 Navi Rosca. Nookwatch bundles PySide6/Qt (LGPL v3), zeroconf (LGPL v2.1) and the
+IEEE OUI list; their licences apply to those parts.
