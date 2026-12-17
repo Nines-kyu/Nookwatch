@@ -21,6 +21,8 @@ class Settings:
     # Names looked up during a scan (no listeners between scans)
     mdns_enabled: bool = True
     netbios_enabled: bool = True
+    # How many days of online history (and old scan runs) to keep
+    history_retention_days: int = 90
     # Network override: empty means auto-detect.
     adapter_override: str = ""  # adapter friendly name or description
     subnet_override: str = ""  # CIDR, e.g. "192.168.1.0/24"
@@ -33,6 +35,7 @@ class Settings:
         """Clamp values into sane ranges."""
         self.scan_interval_minutes = max(1, min(int(self.scan_interval_minutes), 24 * 60))
         self.offline_after_missed = max(1, min(int(self.offline_after_missed), 100))
+        self.history_retention_days = max(1, min(int(self.history_retention_days), 3650))
         self.adapter_override = str(self.adapter_override).strip()
         self.subnet_override = str(self.subnet_override).strip()
         return self

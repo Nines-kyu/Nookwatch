@@ -715,3 +715,55 @@ def test_context_hint_merge_asks_for_confirmation(env, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
     window._merge_into(source, target)
     assert store.aliases() == {NEW_PHONE: PHONE}
+
+
+# ---------------------------------------------------------------- history
+
+def test_details_dialog_shows_online_history(env):
+    from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+    store, sweep, controller = env
+    t0 = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
+    pairs = [("192.168.1.100", TV)]
+    for minutes, present in ((0, True), (5, True), (10, False), (15, False), (20, False), (60 * 24 * 2, True)):
+        sightings = [Sighting(ip, mac, t0 + timedelta(minutes=minutes), "arp") for ip, mac in pairs] if present else []
+        result = ScanResult("192.168.1.0/24", t0 + timedelta(minutes=minutes), t0 + timedelta(minutes=minutes, seconds=2),
+                            254, sightings)
+        store.apply_scan(result, offline_after=3)
+    now = t0 + timedelta(days=2, minutes=30)
+    dialog = DeviceDetailsDialog(store, TV, clock=lambda: now)
+    view = dialog.history
+    assert view.days == 7
+    assert view.sessions.count() == 2
+    assert "to now" in view.sessions.item(0).text() and "online" in view.sessions.item(0).text()  # newest first
+    assert "5 min" in view.sessions.item(1).text()
+    assert len(view.timeline.slices) == 7 and sum(1 for d in view.timeline.slices if d.segments) >= 2
+    assert "Online" in view.summary.text()
+    view.range.setCurrentIndex(1)
+    assert view.days == 30 and len(view.timeline.slices) == 30 and view.timeline.row_height() < 12
+    view.timeline.resize(480, view.timeline.sizeHint().height())
+    assert not view.timeline.grab().isNull()  # paints without errors
+    dialog.deleteLater()
+
+
+def test_history_view_with_nothing_recorded(env):
+    from nookwatch.ui.history_view import HistoryView
+
+    store, sweep, controller = env
+    scan(controller)
+    store.prune(1, now=datetime.now(timezone.utc) + timedelta(days=5))  # nothing ended, nothing removed
+    view = HistoryView(store, "00:00:00:00:00:99")
+    assert view.sessions.item(0).text().startswith("No online time") and "Not seen" in view.summary.text()
+
+
+def test_settings_dialog_has_retention_and_name_lookups(qapp):
+    from nookwatch.ui.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(Settings(history_retention_days=45, mdns_enabled=False), False, list_adapters=lambda: [])
+    assert dialog.retention.value() == 45 and not dialog.mdns.isChecked() and dialog.netbios.isChecked()
+    dialog.retention.setValue(120)
+    dialog.netbios.setChecked(False)
+    out = Settings()
+    dialog.apply_to(out)
+    assert (out.history_retention_days, out.mdns_enabled, out.netbios_enabled) == (120, False, False)
+    dialog.deleteLater()

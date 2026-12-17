@@ -20,16 +20,19 @@ from PySide6.QtWidgets import (
 )
 
 from nookwatch.core import merge, names
-from nookwatch.core.storage import DEVICE_TYPES, Device, Store
+from nookwatch.core.storage import DEVICE_TYPES, Device, Store, utcnow
+from nookwatch.ui.history_view import HistoryView
 from nookwatch.ui.merge_dialog import run_merge, run_unmerge
 from nookwatch.ui.models import full_time
 from nookwatch.ui.timefmt import relative_time
 
 
 class DeviceDetailsDialog(QDialog):
-    def __init__(self, store: Store, mac: str, parent=None):
+    def __init__(self, store: Store, mac: str, parent=None, clock=utcnow):
         super().__init__(parent)
         self.store = store
+        self.clock = clock
+        self.history: HistoryView | None = None
         self.mac = mac
         self.changed = False  # anything saved, merged or unmerged
         self.setMinimumSize(560, 520)
@@ -140,6 +143,15 @@ class DeviceDetailsDialog(QDialog):
             if hints else "")
         self.hint.setVisible(bool(hints))
         self.alias_box.setVisible(has_aliases or bool(others))
+        self.show_history(d)
+
+    def show_history(self, d: Device) -> None:
+        """(Re)build the history for the device as it is now (a merge changes whose history this is)."""
+        if self.history is not None:
+            self.body.removeWidget(self.history)
+            self.history.deleteLater()
+        self.history = HistoryView(self.store, d.mac, d.first_seen, self.clock, self)
+        self.body.addWidget(self.history)
 
     def save(self) -> None:
         self.store.update_device(

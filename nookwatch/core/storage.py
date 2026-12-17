@@ -6,7 +6,7 @@ import json
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from nookwatch.core import names, paths, vendor
@@ -59,6 +59,19 @@ MIGRATIONS: list[str] = [
         snapshot   TEXT NOT NULL DEFAULT '{}'  -- the merged device's row, so Unmerge can restore it
     );
     CREATE INDEX idx_device_aliases_mac ON device_aliases(mac);
+    """,
+    # v4: online/offline sessions. `mac` is the device's MAC at the time (no foreign key: sessions recorded
+    # under a merged MAC stay with that MAC, so Unmerge hands them back).
+    """
+    CREATE TABLE sessions (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        mac         TEXT NOT NULL,
+        started_at  TEXT NOT NULL,
+        ended_at    TEXT                -- NULL while the device is online
+    );
+    CREATE INDEX idx_sessions_mac ON sessions(mac, started_at);
+    CREATE INDEX idx_sessions_ended ON sessions(ended_at);
+    INSERT INTO sessions (mac, started_at) SELECT mac, last_seen FROM devices WHERE online = 1;
     """,
 ]
 
@@ -139,6 +152,15 @@ class Alias:
     last_ip: str
     last_seen: datetime | None
     snapshot: dict
+
+
+@dataclass
+class Session:
+    """One stretch of a device being online. `ended_at` is None while it still is."""
+
+    mac: str
+    started_at: datetime
+    ended_at: datetime | None
 
 
 @dataclass
@@ -298,6 +320,16 @@ class Store:
                     "UPDATE devices SET last_ip = ?, last_seen = ?, online = ?, missed_scans = ? WHERE mac = ?",
                     (source.last_ip, _iso(source.last_seen), int(source.online), source.missed_scans, target_mac),
                 )
+            # Sessions recorded under the source's MAC stay with that MAC (Unmerge returns them). An open one
+            # is closed; the device itself carries on under the target's MAC if it is online.
+            self._close_session(source_mac, _iso(source.last_seen))
+            merged = self.conn.execute("SELECT online, last_seen FROM devices WHERE mac = ?", (target_mac,)).fetchone()
+            has_open = self.conn.execute(
+                "SELECT 1 FROM sessions WHERE mac = ? AND ended_at IS NULL", (target_mac,)).fetchone() is not None
+            if merged["online"] and not has_open:
+                self._open_session(target_mac, _iso(source.last_seen if source.online else target.last_seen))
+            elif not merged["online"] and has_open:
+                self._close_session(target_mac, merged["last_seen"])
 
     def unmerge(self, alias_mac: str) -> Device:
         """Split an alias back out into its own device, as it was when it was merged."""
@@ -329,7 +361,9 @@ class Store:
             self.conn.executemany("UPDATE devices SET acknowledged = 1 WHERE mac = ?", [(m,) for m in macs])
 
     def delete_device(self, mac: str) -> None:
+        macs = [mac, *(a.alias_mac for a in self.aliases_of(mac))]
         with self.conn:
+            self.conn.executemany("DELETE FROM sessions WHERE mac = ?", [(m,) for m in macs])
             self.conn.execute("DELETE FROM devices WHERE mac = ?", (mac,))
 
     def pending_count(self) -> int:
@@ -361,10 +395,15 @@ class Store:
         result: ScanResult,
         offline_after: int = 3,
         lookup: Callable[[Iterable[str]], dict[str, str]] = vendor.lookup_many,
+        session_gap: timedelta = timedelta(minutes=30),
     ) -> ApplyOutcome:
-        """Record a scan: upsert sighted devices and count misses for the rest."""
+        """Record a scan: upsert sighted devices, count misses for the rest and keep the online sessions.
+
+        If a device last answered longer ago than `session_gap` (Nookwatch wasn't running), its old
+        session is closed at that last answer instead of stretching across the gap.
+        """
         offline_after = max(1, offline_after)
-        existing = {r["mac"]: r for r in self.conn.execute("SELECT mac, online, vendor FROM devices")}
+        existing = {r["mac"]: dict(r) for r in self.conn.execute("SELECT mac, online, vendor, last_seen FROM devices")}
         aliases = self.aliases()
         # A sighting of a merged MAC counts as a sighting of the device it was merged into.
         sightings = [(s, aliases.get(s.mac, s.mac)) for s in result.sightings]
@@ -374,15 +413,12 @@ class Store:
         vendors = lookup(need_vendor) if need_vendor else {}
         seen = {m for _s, m in sightings}
         outcome = ApplyOutcome(run_id=0)
-        came_online: set[str] = set()
 
         with self.conn:
             for s, mac in sightings:
                 ts = _iso(s.seen_at)
                 if s.mac != mac:  # seen under a merged MAC
-                    if not existing[mac]["online"] and mac not in came_online:
-                        outcome.came_online.append(mac)
-                        came_online.add(mac)
+                    self._seen(existing[mac], mac, s.seen_at, session_gap, outcome)
                     self.conn.execute(
                         "UPDATE devices SET last_ip = ?, last_seen = ?, online = 1, missed_scans = 0 WHERE mac = ?",
                         (s.ip, ts, mac),
@@ -401,10 +437,10 @@ class Store:
                         (mac, s.ip, stored_vendor if stored_vendor is not None else "", int(private), ts, ts),
                     )
                     outcome.new_devices.append(mac)
+                    self._open_session(mac, ts)
+                    existing[mac] = {"mac": mac, "online": 1, "vendor": stored_vendor, "last_seen": ts}
                 else:
-                    if not existing[mac]["online"] and mac not in came_online:
-                        outcome.came_online.append(mac)
-                        came_online.add(mac)
+                    self._seen(existing[mac], mac, s.seen_at, session_gap, outcome)
                     self.conn.execute(
                         "UPDATE devices SET last_ip = ?, last_seen = ?, online = 1, missed_scans = 0,"
                         " vendor = COALESCE(vendor, ?), private_mac = ? WHERE mac = ?",
@@ -421,6 +457,7 @@ class Store:
                     ).fetchone()[0]
                     if missed >= offline_after:
                         self.conn.execute("UPDATE devices SET online = 0 WHERE mac = ?", (mac,))
+                        self._close_session(mac, row["last_seen"])  # it was last there when it last answered
                         outcome.went_offline.append(mac)
 
             cur = self.conn.execute(
@@ -431,6 +468,60 @@ class Store:
             )
             outcome.run_id = cur.lastrowid
         return outcome
+
+    # -------------------------------------------------------------- history
+
+    def _open_session(self, mac: str, ts: str) -> None:
+        self.conn.execute("INSERT INTO sessions (mac, started_at) VALUES (?, ?)", (mac, ts))
+
+    def _close_session(self, mac: str, ts: str) -> None:
+        self.conn.execute(
+            "UPDATE sessions SET ended_at = MAX(started_at, ?) WHERE mac = ? AND ended_at IS NULL", (ts, mac))
+
+    def _seen(self, row: dict, mac: str, seen_at: datetime, gap: timedelta, outcome: ApplyOutcome) -> None:
+        """A sighting of an existing device. `row` is this scan's running snapshot and is updated."""
+        if not row["online"]:
+            outcome.came_online.append(mac)
+        self._note_presence(mac, row, seen_at, gap)
+        row["online"], row["last_seen"] = 1, _iso(seen_at)
+
+    def _note_presence(self, mac: str, before: dict, seen_at: datetime, gap: timedelta) -> None:
+        """Start a session if the device wasn't online, or if it was silent for longer than `gap`."""
+        ts = _iso(seen_at)
+        has_open = self.conn.execute(
+            "SELECT 1 FROM sessions WHERE mac = ? AND ended_at IS NULL", (mac,)).fetchone() is not None
+        if before["online"] and has_open:
+            if seen_at - parse_time(before["last_seen"]) <= gap:
+                return
+            self._close_session(mac, before["last_seen"])  # Nookwatch wasn't watching in between
+        elif has_open:
+            self._close_session(mac, before["last_seen"])
+        self._open_session(mac, ts)
+
+    def sessions(self, mac: str, since: datetime | None = None) -> list[Session]:
+        """Sessions of a device, including those recorded under its merged MACs, oldest first.
+
+        Sessions that ended before `since` are left out.
+        """
+        macs = [mac, *(a.alias_mac for a in self.aliases_of(mac))]
+        marks = ", ".join("?" for _ in macs)
+        query = f"SELECT mac, started_at, ended_at FROM sessions WHERE mac IN ({marks})"
+        args: list = list(macs)
+        if since is not None:
+            query += " AND (ended_at IS NULL OR ended_at >= ?)"
+            args.append(_iso(since))
+        rows = self.conn.execute(query + " ORDER BY started_at, id", args)
+        return [Session(r["mac"], parse_time(r["started_at"]), parse_time(r["ended_at"])) for r in rows]
+
+    def prune(self, retention_days: int, now: datetime | None = None) -> int:
+        """Drop history older than the retention period. Returns the number of sessions removed."""
+        cutoff = _iso((now or utcnow()) - timedelta(days=max(1, retention_days)))
+        with self.conn:
+            removed = self.conn.execute("DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?",
+                                        (cutoff,)).rowcount
+            self.conn.execute(
+                "DELETE FROM scan_runs WHERE finished_at < ? AND id != (SELECT MAX(id) FROM scan_runs)", (cutoff,))
+        return removed
 
     def record_failed_scan(self, started_at: datetime, error: str, network: str = "") -> int:
         with self.conn:

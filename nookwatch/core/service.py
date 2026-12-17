@@ -6,6 +6,7 @@ import logging
 import threading
 from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from nookwatch.core import mdns, names, netbios, network, scanner, thispc
 from nookwatch.core.network import NetworkInfo
@@ -72,9 +73,12 @@ def sweep(
 
 
 def record(store: Store, cycle: ScanCycle, settings: Settings) -> ApplyOutcome:
-    outcome = store.apply_scan(cycle.result, offline_after=settings.offline_after_missed)
+    # Longer than this without a sighting means Nookwatch wasn't watching (asleep, closed), not that it stayed online.
+    gap = timedelta(minutes=max(15, (settings.offline_after_missed + 1) * settings.scan_interval_minutes + 5))
+    outcome = store.apply_scan(cycle.result, offline_after=settings.offline_after_missed, session_gap=gap)
     for hit in cycle.names:
         store.set_auto_name(hit.mac, hit.name, hit.source)
+    store.prune(settings.history_retention_days)
     return outcome
 
 
