@@ -34,11 +34,57 @@ Data (SQLite database, settings) is stored in `%APPDATA%\Nookwatch`.
 
 ## The window
 
-Dark theme with one teal accent (all colours live in `nookwatch/ui/theme.py`). The chips above
+Dark theme with one soft-blue accent (all colours live in `nookwatch/ui/theme.py`). The chips above
 the table (Online / All / New / Unknown) are the status filter; "Unknown" means not marked known.
 New devices get a "New" pill and an accent bar on the row's left edge. Click the star to mark a
 device as known. Times are relative, with the full timestamp in the tooltip. Column widths, order
 and sort are remembered in `ui_state.json` next to the database.
+
+Double-click a row for the device details (names and where they came from, other MACs, notes,
+first/last seen and online history). F2 or "Rename" in the right-click menu edits the name in place.
+
+## Names
+
+A device has two names that are kept apart. The name you type always wins. If you haven't typed one,
+the Name column shows an automatic name in muted text; hover it to see where it came from. Sources, in
+order of priority (a weaker source never overwrites a stronger one):
+
+1. **This PC** - this computer is recognised by its own adapter(s) (it never answers its own ARP probe)
+   and named "This PC (<computer name>)".
+2. **Import** - names from your router's client list (below).
+3. **mDNS** - after each scan Nookwatch listens for Bonjour/mDNS announcements for about 4 seconds
+   (Chromecast, AirPlay, HomeKit, printers, Spotify Connect, workstations...) and maps them to devices by IP.
+   Friendly names beat host names. The socket is closed again straight afterwards.
+4. **NetBIOS** - a tiny UDP 137 node-status query, sent only to devices that still have no name at all.
+   Silent when nothing answers.
+
+Both lookups only run as part of a scan, never in between, and can be switched off in Settings.
+If Windows Firewall blocks port 5353 (or another program holds it), the mDNS step is logged and skipped;
+the scan is unaffected. Windows may ask once whether Python may use the network: allow *private networks*.
+
+### Import names from the router
+
+Many routers don't hand out host names over DNS. Open the router's list of connected devices (DHCP
+clients), select the table, copy it, then **Import names...** and paste. Any rough layout works: each device
+needs a name plus its IP and/or MAC (any separator or case). You can also open a CSV/text file. A preview
+shows which device each line matched and whether the name is new, changed or skipped; nothing is stored until
+you press Apply. No router login is used and nothing is stored from the router besides the names.
+
+## Merging devices
+
+Phones with private (randomised) MACs show up as a new device whenever the MAC changes. Right-click >
+**Merge into...** folds a device into another one: the target keeps its name, owner, known flag, notes and
+history, and the merged MAC becomes an alias, so a sighting of either MAC updates the same device. Aliases
+are listed in the details; **Unmerge** (right-click, or in the details) splits one back out as it was.
+When a private-MAC device has the same name as another (offline) device, the menu offers it as a hint; nothing
+is ever merged automatically.
+
+## History
+
+Each device's online/offline sessions are recorded and shown in its details as a per-day timeline and a list
+(last 7 or 30 days). If Nookwatch wasn't running for a while, a session ends at the device's last answer instead
+of stretching across the gap. History and old scan runs older than the retention setting (default 90 days)
+are deleted after each scan.
 
 ## Start with Windows
 
@@ -63,5 +109,7 @@ uv run nookwatch scan   # one sweep, printed as a table
 uv run nookwatch devices
 uv run nookwatch-gui    # desktop app (add --minimized to start in the tray)
 ```
+
+Dependencies: PySide6 and [zeroconf](https://pypi.org/project/zeroconf/) (mDNS).
 
 `nookwatch scan` also takes `--subnet CIDR`, `--adapter NAME` and `--no-save`.
