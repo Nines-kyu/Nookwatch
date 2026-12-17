@@ -69,3 +69,16 @@ def test_refresh_never_turns_autostart_on_or_runs_from_source(tmp_path):
     stale = FakeRunKey({"Nookwatch": '"C:\\old\\Nookwatch.exe" --minimized'})
     assert not autostart.refresh(stale, exe, frozen=False)  # source runs leave an installed entry alone
     assert stale.values["Nookwatch"].startswith('"C:\\old')
+
+
+def test_compiled_command_uses_the_module_path_not_sys_executable(monkeypatch):
+    monkeypatch.setattr(autostart, "current_exe", lambda: r"C:\Apps\Nookwatch\Nookwatch.exe")
+    monkeypatch.setattr(autostart.sys, "executable", r"C:\Apps\Nookwatch\python.exe")  # Nuitka's fake one
+    assert autostart.command_line(frozen=True) == r'"C:\Apps\Nookwatch\Nookwatch.exe" --minimized'
+
+
+def test_current_exe_is_an_existing_absolute_path_from_source():
+    from pathlib import Path
+
+    exe = Path(autostart.current_exe())
+    assert exe.is_absolute() and exe.exists()

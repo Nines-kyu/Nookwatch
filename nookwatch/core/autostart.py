@@ -53,14 +53,33 @@ def is_frozen() -> bool:
     return "__compiled__" in globals() or bool(getattr(sys, "frozen", False))
 
 
+def current_exe() -> str:
+    """Full path of the running Nookwatch.exe.
+
+    Not sys.executable: under Nuitka that is a made-up python.exe next to the exe. The module file name
+    is the real one; it is expanded to the long form because TEMP-style paths can arrive as 8.3 names.
+    """
+    if sys.platform != "win32":
+        return sys.executable
+    import ctypes
+
+    buf = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetModuleFileNameW(None, buf, len(buf))
+    path = buf.value if n else sys.executable
+    out = ctypes.create_unicode_buffer(32768)
+    if ctypes.windll.kernel32.GetLongPathNameW(path, out, len(out)):
+        path = out.value
+    return path
+
+
 def command_line(executable: str | None = None, frozen: bool | None = None) -> str:
     """Command that starts the tray app minimised.
 
     The compiled app registers its own exe; from source it uses the windowless interpreter if there is one.
     """
-    exe = Path(executable or sys.executable)
     if frozen is None:
         frozen = is_frozen()
+    exe = Path(executable or (current_exe() if frozen else sys.executable))
     if frozen:
         return f'"{exe}" --minimized'
     pythonw = exe.with_name("pythonw.exe")
