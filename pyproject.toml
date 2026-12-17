@@ -18,6 +18,7 @@ nookwatch-gui = "nookwatch.ui.app:main"
 [dependency-groups]
 dev = [
     "pytest>=8.3",
+    "nuitka>=4.0",
 ]
 
 [build-system]

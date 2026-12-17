@@ -11,35 +11,40 @@ from nookwatch.core.storage import Device
 MAX_LISTED = 3
 
 
+def icon_pixmap(size: int, alert: bool = False) -> QPixmap:
+    """The house-with-a-dot logo at any pixel size."""
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    s = size / 32.0
+    house = QPainterPath()
+    house.moveTo(16 * s, 3 * s)
+    house.lineTo(30 * s, 15 * s)
+    house.lineTo(26 * s, 15 * s)
+    house.lineTo(26 * s, 29 * s)
+    house.lineTo(6 * s, 29 * s)
+    house.lineTo(6 * s, 15 * s)
+    house.lineTo(2 * s, 15 * s)
+    house.closeSubpath()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(QColor("#00897b")))
+    p.drawPath(house)
+    p.setBrush(QBrush(QColor("#ffffff")))
+    p.drawEllipse(QPointF(16 * s, 20 * s), 4.5 * s, 4.5 * s)
+    if alert:
+        p.setPen(QPen(QColor("#ffffff"), max(1.0, 1.5 * s)))
+        p.setBrush(QBrush(QColor("#f57c00")))
+        p.drawEllipse(QRectF(19 * s, 1 * s, 12 * s, 12 * s))
+    p.end()
+    return pm
+
+
 def app_icon(alert: bool = False) -> QIcon:
-    """A small house with a dot, drawn in code so there's no icon file to ship."""
+    """A small house with a dot, drawn in code (packaging/nookwatch.ico is rendered from the same code)."""
     icon = QIcon()
     for size in (16, 24, 32, 48, 64):
-        pm = QPixmap(size, size)
-        pm.fill(Qt.GlobalColor.transparent)
-        p = QPainter(pm)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        s = size / 32.0
-        house = QPainterPath()
-        house.moveTo(16 * s, 3 * s)
-        house.lineTo(30 * s, 15 * s)
-        house.lineTo(26 * s, 15 * s)
-        house.lineTo(26 * s, 29 * s)
-        house.lineTo(6 * s, 29 * s)
-        house.lineTo(6 * s, 15 * s)
-        house.lineTo(2 * s, 15 * s)
-        house.closeSubpath()
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(QColor("#00897b")))
-        p.drawPath(house)
-        p.setBrush(QBrush(QColor("#ffffff")))
-        p.drawEllipse(QPointF(16 * s, 20 * s), 4.5 * s, 4.5 * s)
-        if alert:
-            p.setPen(QPen(QColor("#ffffff"), max(1.0, 1.5 * s)))
-            p.setBrush(QBrush(QColor("#f57c00")))
-            p.drawEllipse(QRectF(19 * s, 1 * s, 12 * s, 12 * s))
-        p.end()
-        icon.addPixmap(pm)
+        icon.addPixmap(icon_pixmap(size, alert))
     return icon
 
 
