@@ -183,15 +183,16 @@ The README screenshots are rendered from made-up devices in a temporary database
 
 ### Releasing
 
-1. Bump `version` in `pyproject.toml` (the only place; `nookwatch.__version__` reads it from the package metadata), run `uv sync` so the local metadata follows, commit.
-2. Tag it: `git tag vX.Y.Z`, then `git push origin vX.Y.Z`.
-3. The **Release** workflow (`.github/workflows/release.yml`) runs the tests, builds the installer and the
-   portable zip, and creates a **draft** GitHub release with both files and `SHA256SUMS.txt`. It fails if the
-   tag doesn't match the version in `pyproject.toml`.
-4. Review the draft on the Releases page, edit the notes if needed, and publish.
+Releases are built on your own PC; nothing is published automatically.
 
-The workflow can also be started by hand (Actions > Release > Run workflow) as a dry run: it builds and keeps
-the files as a workflow artifact but creates no release.
+1. Bump `version` in `pyproject.toml` (the only place; `nookwatch.__version__` reads it from the package metadata),
+   run `uv sync` so the local metadata follows, commit.
+2. Tag it: `git tag vX.Y.Z`, then `git push origin vX.Y.Z`.
+3. Run `scripts\release.ps1`. It runs `build.ps1` and `build-installer.ps1`, then puts the installer, the portable
+   zip, `SHA256SUMS.txt` and `release-notes.md` (from `.github/release-notes.md`) in `dist\release\` and prints the
+   exact `gh release create ... --draft` command. It publishes nothing itself; warnings appear if the tag is
+   missing or isn't on the current commit.
+4. Run the printed command, review the draft on the Releases page, edit the notes if needed, and publish.
 
 ## License
 

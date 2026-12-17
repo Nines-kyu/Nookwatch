@@ -47,6 +47,10 @@ $common = @(
     '--include-package=zeroconf',
     '--include-package=ifaddr',
     '--include-distribution-metadata=nookwatch',
+    '--no-prefer-source-code',
+    '--nofollow-import-to=ifaddr.test_ifaddr',
+    '--nofollow-import-to=unittest',
+    '--nofollow-import-to=pytest',
     '--windows-icon-from-ico=packaging\nookwatch.ico',
     '--company-name=Navi Rosca',
     '--product-name=Nookwatch',
@@ -70,6 +74,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Nuitka build of Nookwatch.exe failed' }
 
 # --- console tool (core only, no Qt)
 & $python -m nuitka @common `
+    --nofollow-import-to=nookwatch.ui `
+    --nofollow-import-to=PySide6 `
     --windows-console-mode=force `
     '--file-description=Nookwatch command line' `
     --output-dir=build\cli `
