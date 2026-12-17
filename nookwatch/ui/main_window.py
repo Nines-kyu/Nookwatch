@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QFontMetrics, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 
 from nookwatch.core import merge
 from nookwatch.core.storage import DEVICE_TYPES, Device
-from nookwatch.ui import state, theme
+from nookwatch.ui import state, theme, type_icons
 from nookwatch.ui.controller import Controller
 from nookwatch.ui.models import (
     COL_FIRST,
@@ -49,7 +49,7 @@ RELATIVE_REFRESH_MS = 30_000  # only ticks while the window is visible
 
 # Default widths in px; Name takes whatever is left.
 DEFAULT_WIDTHS = {
-    COL_STATUS: 124, COL_IP: 108, COL_MAC: 140, COL_MAKER: 150, COL_OWNER: 84, COL_TYPE: 84,
+    COL_STATUS: 124, COL_IP: 108, COL_MAC: 140, COL_MAKER: 150, COL_OWNER: 84, COL_TYPE: 144,
     COL_KNOWN: 76, COL_FIRST: 100, COL_LAST: 100,
 }
 
@@ -60,7 +60,9 @@ class TypeDelegate(DeviceDelegate):
     def createEditor(self, parent, option, index):
         combo = QComboBox(parent)
         combo.setEditable(True)
-        combo.addItems(DEVICE_TYPES)
+        for text in DEVICE_TYPES:
+            icon = type_icons.icon_for(text)
+            combo.addItem(icon, text) if icon else combo.addItem(text)
         return combo
 
     def setEditorData(self, editor, index):
@@ -133,6 +135,7 @@ class MainWindow(QMainWindow):
         self.table.setShowGrid(False)
         self.table.setFrameShape(QTableView.Shape.NoFrame)
         self.table.setMouseTracking(True)
+        self.table.setIconSize(QSize(16, 16))
         self.table.setWordWrap(False)
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)

@@ -11,7 +11,7 @@ from PySide6.QtGui import QBrush, QColor
 from nookwatch.core import names
 from nookwatch.core.storage import Device, Store
 from nookwatch.core.vendor import PRIVATE_MAC
-from nookwatch.ui import theme
+from nookwatch.ui import theme, type_icons
 from nookwatch.ui.timefmt import relative_time
 
 COLUMNS = ["Status", "Name", "IP", "MAC", "Maker", "Owner", "Type", "Known", "First seen", "Last seen"]
@@ -85,6 +85,8 @@ class DeviceTableModel(QAbstractTableModel):
             return d.name  # the editor holds only the user's own name, never the automatic one
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return self._display(d, col)
+        if role == Qt.ItemDataRole.DecorationRole and col == COL_TYPE:
+            return type_icons.icon_for(d.type)
         if role == SORT_ROLE:
             return self._sort_key(d, col)
         if role == Qt.ItemDataRole.CheckStateRole and col == COL_KNOWN:
