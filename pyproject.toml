@@ -3,6 +3,8 @@ name = "nookwatch"
 version = "0.1.0"
 description = "Nookwatch - a small Windows app that watches the home network"
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = [
     "pyside6-essentials>=6.8",
