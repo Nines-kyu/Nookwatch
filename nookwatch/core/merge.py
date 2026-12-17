@@ -43,7 +43,7 @@ def active(device: Device, aliases: Iterable[Alias]) -> MacInfo:
 
 
 def _key(name: str) -> str:
-    """Names compare equal ignoring case and punctuation: "Navi's iPhone" == "Navis-iPhone"."""
+    """Names compare equal ignoring case and punctuation: "Alex's iPhone" == "Alexs-iPhone"."""
     return re.sub(r"[\W_]+", "", name.casefold())
 
 

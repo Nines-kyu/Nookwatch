@@ -44,14 +44,14 @@ def test_gateway_hits_need_a_gateway_that_answered():
 def test_imported_names_are_applied_to_devices_that_join_later():
     with Store() as s:
         record(s, ("192.168.1.1", ROUTER))
-        entries = [ImportEntry("Navis-iPhone", "192.168.1.20", PHONE, 1), ImportEntry("Laptop-X", "", LAPTOP, 2),
+        entries = [ImportEntry("Alex-iPhone", "192.168.1.20", PHONE, 1), ImportEntry("Laptop-X", "", LAPTOP, 2),
                    ImportEntry("no-mac", "192.168.1.9", "", 3)]
         rows = importer.preview(entries, s.devices())
         assert importer.apply(s, rows) == 0  # nobody matched yet
-        assert s.imported_names() == {PHONE: "Navis-iPhone", LAPTOP: "Laptop-X"}  # IP-only lines can't be kept
+        assert s.imported_names() == {PHONE: "Alex-iPhone", LAPTOP: "Laptop-X"}  # IP-only lines can't be kept
         record(s, ("192.168.1.1", ROUTER), ("192.168.1.20", PHONE), minutes=5)
         d = s.device(PHONE)
-        assert (d.auto_name, d.auto_source) == ("Navis-iPhone", names.IMPORT)
+        assert (d.auto_name, d.auto_source) == ("Alex-iPhone", names.IMPORT)
         assert s.device(LAPTOP) is None
 
 
@@ -69,8 +69,8 @@ def test_remembered_import_follows_a_merged_mac():
     with Store() as s:
         record(s, ("192.168.1.10", OLD), ("192.168.1.77", NEW))
         s.merge_devices(NEW, OLD)
-        s.remember_imports([(NEW, "Navis-iPhone")])
-        assert s.apply_imported_names() == 1 and s.device(OLD).auto_name == "Navis-iPhone"
+        s.remember_imports([(NEW, "Alex-iPhone")])
+        assert s.apply_imported_names() == 1 and s.device(OLD).auto_name == "Alex-iPhone"
         assert s.apply_imported_names() == 0
 
 
