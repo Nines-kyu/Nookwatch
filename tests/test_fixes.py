@@ -169,3 +169,27 @@ def test_device_type_presets():
     assert DEVICE_TYPES[0] == ""
     assert DEVICE_TYPES[1:] == ["Phone", "Laptop", "PC", "Tablet", "TV", "Camera", "Console", "Router",
                                 "Smart device", "Printer", "Other"]
+
+
+def test_remembered_names_reach_existing_unnamed_devices_on_the_next_scan():
+    """A device that is already in the list without a name (e.g. 7a:80:... in a real database) gets the
+    remembered import name too, not only devices created after the import."""
+    with Store() as s:
+        record(s, ("192.168.1.117", PHONE), ("192.168.1.1", ROUTER))
+        assert s.device(PHONE).auto_name == "" and s.device(PHONE).online
+        s.remember_imports([(PHONE, "realme-5-Pro")])  # e.g. restored/backfilled pairs
+        record(s, ("192.168.1.117", PHONE), ("192.168.1.1", ROUTER), minutes=5)
+        d = s.device(PHONE)
+        assert (d.auto_name, d.auto_source) == ("realme-5-Pro", names.IMPORT)
+
+
+def test_import_apply_names_existing_devices_even_when_the_preview_skipped_them():
+    with Store() as s:
+        record(s, ("192.168.1.117", PHONE))
+        s.set_auto_name(PHONE, "mdns-name", names.MDNS)
+        rows = importer.preview([ImportEntry("realme-5-Pro", "", PHONE, 1)], s.devices())
+        assert importer.apply(s, rows) == 1
+        assert s.device(PHONE).auto_name == "realme-5-Pro"
+        # IP-only lines still name the device they match today
+        rows = importer.preview([ImportEntry("by-ip", "192.168.1.117", "", 2)], s.devices())
+        assert importer.apply(s, rows) == 1 and s.device(PHONE).auto_name == "by-ip"

@@ -257,8 +257,9 @@ def apply(store: Store, rows: Iterable[PreviewRow]) -> int:
     rows = list(rows)
     # Every MAC in the list is remembered, also those not on the network now: they get named when they appear.
     store.remember_imports((r.entry.mac, r.entry.hostname) for r in rows if r.entry.mac)
-    count = 0
+    # Name every existing device (or merged MAC) with a remembered name, and those matched by IP only.
+    count = store.apply_imported_names()
     for row in rows:
-        if row.applies and row.device is not None:
+        if row.applies and row.device is not None and not row.entry.mac:
             count += store.set_auto_name(row.device.mac, row.entry.hostname, names.IMPORT)
     return count
