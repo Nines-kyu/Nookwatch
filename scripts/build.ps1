@@ -80,6 +80,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Nuitka build of nookwatch-cli.exe failed' }
 $out = Join-Path $root 'dist\Nookwatch'
 Move-Item (Join-Path $root 'build\gui\entry_gui.dist') $out
 Copy-Item (Join-Path $root 'build\cli\entry_cli.dist\nookwatch-cli.exe') $out
+Copy-Item (Join-Path $root 'packaging\nookwatch.ico') $out   # toast icon, see core\appid.py
 
 if (-not $SkipZip) {
     $zip = Join-Path $root "dist\Nookwatch-$version-portable.zip"

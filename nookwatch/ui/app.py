@@ -7,6 +7,7 @@ import logging
 import os
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -193,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     appid.set_current_process_id()
+    if autostart.is_frozen():
+        appid.register_display_name(str(Path(sys.executable).with_name("nookwatch.ico")))
     qapp = QApplication([argv[0], *qt_args])
     qapp.setApplicationName("Nookwatch")
     theme.apply(qapp)

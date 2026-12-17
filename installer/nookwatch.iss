@@ -106,6 +106,8 @@ begin
     if RegQueryStringValue(HKCU, RunKey, '{#AppName}', Value) then
       if Pos(Lowercase(ExpandConstant('{app}')), Lowercase(Value)) > 0 then
         RegDeleteValue(HKCU, RunKey, '{#AppName}');
+    { the toast display name the app registers for its AppUserModelID }
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\AppUserModelId\{#AppUserModelID}');
   end
   else if CurUninstallStep = usPostUninstall then
   begin
