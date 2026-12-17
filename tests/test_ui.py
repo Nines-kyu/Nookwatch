@@ -484,3 +484,26 @@ def test_hover_highlights_the_whole_row(env):
     window.eventFilter(window.table.viewport(), QEvent(QEvent.Type.Leave))
     assert window.table.property("hoverRow") == -1
     window.close()
+
+
+def test_auto_names_are_muted_and_never_edited_into_custom_names(env):
+    from nookwatch.core import names as names_mod
+
+    store, sweep, controller = env
+    scan(controller)
+    store.set_auto_name(TV, "Living-Room-TV", names_mod.MDNS)
+    window = make_window(env)
+    row = next(r for r in range(window.model.rowCount()) if window.model.device_at(r).mac == TV)
+    idx = window.model.index(row, models.COL_NAME)
+    assert idx.data(Qt.ItemDataRole.DisplayRole) == "Living-Room-TV"
+    assert idx.data(Qt.ItemDataRole.EditRole) == ""  # editor starts from the user's own name
+    assert idx.data(Qt.ItemDataRole.ForegroundRole) is not None  # muted
+    assert "mDNS" in idx.data(Qt.ItemDataRole.ToolTipRole)
+    assert not window.model.setData(idx, "", Qt.ItemDataRole.EditRole)  # no change, nothing stored
+    assert store.device(TV).name == ""
+    assert window.model.setData(idx, "Telly", Qt.ItemDataRole.EditRole)
+    assert idx.data(Qt.ItemDataRole.DisplayRole) == "Telly"
+    assert idx.data(Qt.ItemDataRole.ForegroundRole) is None  # custom names are normal text
+    assert "Living-Room-TV" in idx.data(Qt.ItemDataRole.ToolTipRole)
+    window.proxy.set_text("living-room")  # the filter finds auto names too
+    assert window.proxy.rowCount() == 1

@@ -8,6 +8,7 @@ from datetime import datetime
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
 
+from nookwatch.core import names
 from nookwatch.core.storage import Device, Store
 from nookwatch.core.vendor import PRIVATE_MAC
 from nookwatch.ui import theme
@@ -77,6 +78,8 @@ class DeviceTableModel(QAbstractTableModel):
 
         if role == DEVICE_ROLE:
             return d
+        if role == Qt.ItemDataRole.EditRole and col == COL_NAME:
+            return d.name  # the editor holds only the user's own name, never the automatic one
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.EditRole):
             return self._display(d, col)
         if role == SORT_ROLE:
@@ -84,7 +87,8 @@ class DeviceTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.CheckStateRole and col == COL_KNOWN:
             return Qt.CheckState.Checked if d.known else Qt.CheckState.Unchecked
         if role == Qt.ItemDataRole.ForegroundRole:
-            if not d.online or (col == COL_MAKER and not d.maker):  # offline rows dimmed, "Unknown" muted
+            # offline rows dimmed, "Unknown" maker and automatic names muted
+            if not d.online or (col == COL_MAKER and not d.maker) or (col == COL_NAME and d.name_is_auto):
                 return MUTED
             return None
         if role == Qt.ItemDataRole.ToolTipRole:
@@ -93,6 +97,10 @@ class DeviceTableModel(QAbstractTableModel):
 
     @staticmethod
     def _tooltip(d: Device, col: int) -> str | None:
+        if col == COL_NAME and d.auto_name:
+            if d.name:
+                return f"Your name. Automatic name: {d.auto_name} (from {names.label(d.auto_source)})"
+            return f"Automatic name from {names.label(d.auto_source)}. Type a name to override it."
         if col == COL_MAKER and d.private_mac:
             return "Locally administered (randomised) MAC: the maker can't be looked up."
         if col == COL_MAKER and not d.maker:
@@ -117,7 +125,7 @@ class DeviceTableModel(QAbstractTableModel):
         if col == COL_STATUS:
             return "Online" if d.online else "Offline"
         if col == COL_NAME:
-            return d.name
+            return d.display_name
         if col == COL_IP:
             return d.last_ip
         if col == COL_MAC:
@@ -227,7 +235,7 @@ class DeviceFilterProxy(QSortFilterProxyModel):
             return False
         if self._text:
             haystack = " ".join(
-                [d.name, d.last_ip, d.mac, d.mac.replace(":", ""), d.maker, d.owner, d.type, d.notes]
+                [d.name, d.auto_name, d.last_ip, d.mac, d.mac.replace(":", ""), d.maker, d.owner, d.type, d.notes]
             ).casefold()
             return all(part in haystack for part in self._text.split())
         return True

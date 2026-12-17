@@ -38,7 +38,7 @@ def _status(d: Device) -> str:
 
 def devices_table(devices: Sequence[Device]) -> str:
     rows = [
-        [_status(d), d.name, d.last_ip, d.mac, d.maker, d.owner, d.type, local_time(d.first_seen),
+        [_status(d), d.display_name, d.last_ip, d.mac, d.maker, d.owner, d.type, local_time(d.first_seen),
          local_time(d.last_seen)]
         for d in devices
     ]
@@ -68,7 +68,7 @@ def cmd_scan(args) -> int:
                 cycle, outcome = run_once(store, settings)
                 stored = {d.mac: d for d in store.devices()}
             makers = {mac: d.maker for mac, d in stored.items()}
-            names = {mac: d.name for mac, d in stored.items()}
+            names = {mac: d.display_name for mac, d in stored.items()}
             new = set(outcome.new_devices)
     except NetworkError as exc:
         print(f"error: {exc}", file=sys.stderr)

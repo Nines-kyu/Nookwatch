@@ -136,9 +136,12 @@ class DeviceDelegate(QStyledItemDelegate):
         if event.type() == QEvent.Type.ToolTip and index.column() in (COL_NAME, COL_MAKER, COL_OWNER, COL_TYPE):
             text = index.data(Qt.ItemDataRole.DisplayRole) or ""
             available = option.rect.width() - 2 * theme.PAD
-            if text and QFontMetrics(option.font).horizontalAdvance(text) > available:
-                notes = index.data(Qt.ItemDataRole.ToolTipRole)
-                QToolTip.showText(event.globalPos(), text + (f"\n{notes}" if notes and notes != text else ""), view)
+            d: Device | None = index.data(DEVICE_ROLE)
+            note = index.data(Qt.ItemDataRole.ToolTipRole)
+            # An automatic name always explains where it came from, even when it isn't cut off.
+            always = index.column() == COL_NAME and d is not None and bool(d.auto_name)
+            if text and (always or QFontMetrics(option.font).horizontalAdvance(text) > available):
+                QToolTip.showText(event.globalPos(), text + (f"\n{note}" if note and note != text else ""), view)
                 return True
         return super().helpEvent(event, view, option, index)
 

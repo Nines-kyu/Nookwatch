@@ -44,7 +44,7 @@ def app_icon(alert: bool = False) -> QIcon:
 
 
 def describe(d: Device) -> str:
-    label = d.name or d.maker or "Unknown maker"
+    label = d.display_name or d.maker or "Unknown maker"
     return f"{label} ({d.last_ip}, {d.mac})"
 
 

@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from nookwatch.core import paths, vendor
+from nookwatch.core import names, paths, vendor
 from nookwatch.core.scanner import ScanResult
 
 # Each entry upgrades the schema by one version (PRAGMA user_version). Append only.
@@ -41,6 +41,11 @@ MIGRATIONS: list[str] = [
         new_devices    INTEGER NOT NULL DEFAULT 0,
         error          TEXT NOT NULL DEFAULT ''
     );
+    """,
+    # v2: automatic names (kept apart from the user's own `name`, which always wins).
+    """
+    ALTER TABLE devices ADD COLUMN auto_name   TEXT NOT NULL DEFAULT '';
+    ALTER TABLE devices ADD COLUMN auto_source TEXT NOT NULL DEFAULT '';
     """,
 ]
 
@@ -78,6 +83,17 @@ class Device:
     missed_scans: int
     notified_at: datetime | None
     acknowledged: bool
+    auto_name: str = ""
+    auto_source: str = ""
+
+    @property
+    def display_name(self) -> str:
+        """What the Name column shows: the user's name if there is one, else the automatic name."""
+        return self.name or self.auto_name
+
+    @property
+    def name_is_auto(self) -> bool:
+        return not self.name and bool(self.auto_name)
 
     @property
     def maker(self) -> str:
@@ -96,7 +112,7 @@ class Device:
             known=bool(row["known"]), notes=row["notes"], first_seen=parse_time(row["first_seen"]),
             last_seen=parse_time(row["last_seen"]), online=bool(row["online"]),
             missed_scans=row["missed_scans"], notified_at=parse_time(row["notified_at"]),
-            acknowledged=bool(row["acknowledged"]),
+            acknowledged=bool(row["acknowledged"]), auto_name=row["auto_name"], auto_source=row["auto_source"],
         )
 
 
@@ -179,6 +195,28 @@ class Store:
         assignments = ", ".join(f"{k} = ?" for k in values)
         with self.conn:
             self.conn.execute(f"UPDATE devices SET {assignments} WHERE mac = ?", (*values.values(), mac))
+
+    def set_auto_name(self, mac: str, name: str, source: str) -> bool:
+        """Store an automatic name. Returns True if it changed anything.
+
+        A lower-ranked source never replaces a higher-ranked one (see `names.PRIORITY`).
+        """
+        name = " ".join(name.split())
+        if not name:
+            return False
+        row = self.conn.execute("SELECT auto_name, auto_source FROM devices WHERE mac = ?", (mac,)).fetchone()
+        if row is None or (row["auto_name"] and not names.may_replace(row["auto_source"], source)):
+            return False
+        if (row["auto_name"], row["auto_source"]) == (name, source):
+            return False
+        with self.conn:
+            self.conn.execute("UPDATE devices SET auto_name = ?, auto_source = ? WHERE mac = ?", (name, source, mac))
+        return True
+
+    def unnamed_macs(self) -> set[str]:
+        """Devices with neither a custom nor an automatic name."""
+        rows = self.conn.execute("SELECT mac FROM devices WHERE name = '' AND auto_name = ''")
+        return {r["mac"] for r in rows}
 
     def acknowledge(self, macs: Iterable[str]) -> None:
         with self.conn:

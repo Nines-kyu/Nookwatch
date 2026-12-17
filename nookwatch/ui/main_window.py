@@ -422,13 +422,13 @@ class MainWindow(QMainWindow):
     def _edit_notes(self, device: Device) -> None:
         from PySide6.QtWidgets import QInputDialog
 
-        text, ok = QInputDialog.getMultiLineText(self, "Notes", f"Notes for {device.name or device.mac}:", device.notes)
+        text, ok = QInputDialog.getMultiLineText(self, "Notes", f"Notes for {device.display_name or device.mac}:", device.notes)
         if ok:
             self.controller.store.update_device(device.mac, notes=text.strip())
             self.model.refresh_macs([device.mac])
 
     def _forget(self, devices: list[Device]) -> None:
-        names = ", ".join(d.name or d.mac for d in devices[:5]) + ("..." if len(devices) > 5 else "")
+        names = ", ".join(d.display_name or d.mac for d in devices[:5]) + ("..." if len(devices) > 5 else "")
         answer = QMessageBox.question(
             self, "Forget devices",
             f"Remove {names} from the list? They will show up as new if they are seen again.",
