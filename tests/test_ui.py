@@ -610,7 +610,9 @@ def test_double_click_opens_details_and_f2_not_double_click_edits(env, monkeypat
     assert window.table.editTriggers() == QAbstractItemView.EditTrigger.EditKeyPressed
 
 
-def test_details_dialog_edits_and_shows_names_and_aliases(env):
+def test_details_dialog_edits_and_shows_names_and_aliases(env, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
     from nookwatch.core import names as names_mod
     from nookwatch.ui.details_dialog import DeviceDetailsDialog
 
@@ -619,21 +621,73 @@ def test_details_dialog_edits_and_shows_names_and_aliases(env):
     store.set_auto_name(TV, "Living-Room-TV", names_mod.MDNS)
     dialog = DeviceDetailsDialog(store, TV)
     assert dialog.title.text() == "Living-Room-TV"
+    assert "192.168.1.100 via " + TV in dialog.subtitle.text() and "merged" not in dialog.subtitle.text()
     assert "mDNS" in dialog.auto_name.text() and dialog.name.text() == ""
     assert dialog.name.placeholderText() == "Living-Room-TV"
-    assert dialog.alias_box.isHidden() is False  # other devices exist, so merging is offered
-    assert dialog.alias_list.isHidden()
+    assert dialog.alias_box.isHidden()  # no merged MACs, so no aliases box
+    assert dialog.merge_button.isEnabled() and not dialog.alias_box.isAncestorOf(dialog.merge_button)
+    assert not dialog.save_button.isEnabled() and dialog.unsaved.isHidden()
+    # nothing is written until Save
     dialog.name.setText("Telly")
     dialog.owner.setText("Navi")
     dialog.type.setCurrentText("TV")
-    dialog.known.setChecked(True)
+    dialog.star.setChecked(True)
     dialog.notes.setPlainText("hall")
+    assert dialog.save_button.isEnabled() and not dialog.unsaved.isHidden()
+    assert store.device(TV).name == ""
     dialog.save()
     d = store.device(TV)
     assert (d.name, d.owner, d.type, d.known, d.notes, d.auto_name) == ("Telly", "Navi", "TV", True, "hall",
                                                                        "Living-Room-TV")
     assert dialog.changed
+
+    # Cancel with edits asks first; Cancel in the question keeps the dialog, Discard drops the edits.
+    dialog = DeviceDetailsDialog(store, TV)
+    dialog.name.setText("Changed")
+    asked = []
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[1]) or QMessageBox.StandardButton.Cancel)
+    dialog.reject()
+    assert asked == ["Discard changes?"] and dialog.result() == 0 and store.device(TV).name == "Telly"
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Discard)
+    dialog.reject()
+    assert store.device(TV).name == "Telly"
+    # No edits, no question.
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: (_ for _ in ()).throw(AssertionError("asked")))
+    DeviceDetailsDialog(store, TV).reject()
     dialog.deleteLater()
+
+
+def test_details_dialog_layout_notes_and_type_icons(env):
+    from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    dialog = DeviceDetailsDialog(store, TV)
+    line = dialog.notes.fontMetrics().lineSpacing()
+    assert 4 * line <= dialog.notes.height() <= 6 * line + 24  # a real 3-4 line box
+    labels = [dialog.type.itemText(i) for i in range(dialog.type.count())]
+    assert labels == ["", "Phone", "Laptop", "PC", "Tablet", "TV", "Camera", "Console", "Router", "Smart device",
+                      "Printer", "Other"]
+    assert all(not dialog.type.itemIcon(i).isNull() for i in range(1, dialog.type.count()))
+    assert dialog.star.isCheckable() and dialog.star_label.text() == "Not marked as known"
+    dialog.star.setChecked(True)
+    assert dialog.star_label.text() == "Marked as known"
+    dialog.deleteLater()
+
+
+def test_type_column_shows_an_icon_for_presets_and_legacy_names(env):
+    store, sweep, controller = env
+    scan(controller)
+    store.update_device(TV, type="TV")
+    store.update_device(PHONE, type="Desktop")  # a type stored by an older version
+    store.update_device(ROUTER, type="Hovercraft")  # free text: no icon
+    window = make_window(env)
+    icons = {window.model.device_at(r).mac: window.model.index(r, models.COL_TYPE).data(Qt.ItemDataRole.DecorationRole)
+             for r in range(window.model.rowCount())}
+    assert icons[TV] is not None and not icons[TV].isNull()
+    assert icons[PHONE] is not None and icons[ROUTER] is None
+    row = row_of(window, TV)
+    assert window.model.index(row, models.COL_TYPE).data(Qt.ItemDataRole.DisplayRole) == "TV"
 
 
 def test_merge_flow_from_the_window(env, monkeypatch):
@@ -665,7 +719,12 @@ def test_merge_flow_from_the_window(env, monkeypatch):
 
     dialog = DeviceDetailsDialog(store, PHONE)
     assert dialog.alias_list.count() == 1 and NEW_PHONE in dialog.alias_list.item(0).text()
-    assert not dialog.alias_list.isHidden()
+    assert not dialog.alias_box.isHidden()
+    assert not dialog.unmerge_button.isEnabled()  # nothing selected yet
+    dialog.unmerge_selected()
+    assert store.aliases() == {NEW_PHONE: PHONE}
+    dialog.alias_list.setCurrentRow(0)
+    assert dialog.unmerge_button.isEnabled()
     monkeypatch.setattr(merge_dialog, "run_unmerge", lambda parent, st, mac, ask=True: st.unmerge(mac) and True)
     import nookwatch.ui.details_dialog as dd
     monkeypatch.setattr(dd, "run_unmerge", merge_dialog.run_unmerge)
@@ -767,3 +826,84 @@ def test_settings_dialog_has_retention_and_name_lookups(qapp):
     dialog.apply_to(out)
     assert (out.history_retention_days, out.mdns_enabled, out.netbios_enabled) == (120, False, False)
     dialog.deleteLater()
+
+
+def test_header_shows_the_active_mac_after_a_merge(env, monkeypatch):
+    from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    store.conn.execute("UPDATE devices SET last_seen = '2026-01-01T00:00:00+00:00'")  # (scans are seconds apart here)
+    sweep.pairs = [p for p in sweep.pairs if p[1] != PHONE] + [("192.168.1.166", NEW_PHONE)]  # old MAC gone
+    scan(controller)
+    store.merge_devices(NEW_PHONE, PHONE)
+    dialog = DeviceDetailsDialog(store, PHONE)
+    assert "192.168.1.166 via " + NEW_PHONE + " (merged)" in dialog.subtitle.text()
+    assert PHONE not in dialog.subtitle.text()
+    sweep.pairs = [p for p in sweep.pairs if p[1] != NEW_PHONE] + [("192.168.1.21", PHONE)]  # old MAC is back
+    scan(controller)
+    dialog = DeviceDetailsDialog(store, PHONE)
+    assert f"192.168.1.21 via {PHONE}" in dialog.subtitle.text() and "merged" not in dialog.subtitle.text()
+    dialog.deleteLater()
+
+
+def test_timeline_today_first_week_fits_hover_and_min_width(env):
+    from PySide6.QtCore import QPoint
+
+    from nookwatch.core import history
+    from nookwatch.core.storage import Session
+    from nookwatch.ui.history_view import MIN_BAR, HistoryView
+
+    store, sweep, controller = env
+    scan(controller)
+    now = datetime(2026, 12, 10, 18, 0, tzinfo=timezone.utc)
+    view = HistoryView(store, "aa:aa:aa:00:00:77", clock=lambda: now)
+    items = [history.Interval(now - timedelta(hours=3), now - timedelta(hours=2)),
+             history.Interval(now - timedelta(minutes=20), now - timedelta(minutes=19))]  # a one-minute blip
+    view.timeline.set_slices(history.daily_slices(items, 7, now, timezone.utc))
+    view.timeline.resize(500, view.timeline.sizeHint().height())
+    t = view.timeline
+    assert [d.day.day for d in t.slices] == [10, 9, 8, 7, 6, 5, 4]  # today on top
+    # 7 days: the scroll area is as tall as the timeline and never shows a scrollbar
+    assert view.scroll.height() >= t.sizeHint().height()
+    assert view.scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    bar = t._bar_rect(0, *t.slices[0].segments[1])
+    assert bar.width() >= MIN_BAR  # the one-minute session is still visible
+    assert "to" in t.tooltip_at(QPoint(int(bar.center().x()), int(bar.center().y())))
+    assert t.tooltip_at(QPoint(int(bar.center().x()), int(bar.bottom()) + 8)) == ""  # not over a bar
+    first = t._bar_rect(0, *t.slices[0].segments[0])
+    tip = t.tooltip_at(QPoint(int(first.center().x()), int(first.center().y())))
+    assert "15:00" in tip.replace(" ", "") or "to" in tip
+    view.range.setCurrentIndex(1)  # 30 days may scroll
+    assert view.scroll.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    assert view.scroll.height() < view.timeline.sizeHint().height()
+
+
+def test_settings_dialog_network_group_has_no_dead_space_and_error_appears(qapp):
+    from nookwatch.ui.settings_dialog import SettingsDialog
+
+    dialog = SettingsDialog(Settings(), False, list_adapters=lambda: [])
+    assert dialog.subnet_error.isHidden()
+    dialog.subnet.setText("not a subnet")
+    assert not dialog.subnet_error.isHidden() and not dialog.buttons.button(dialog.buttons.StandardButton.Ok).isEnabled()
+    dialog.subnet.setText("192.168.1.0/24")
+    assert dialog.subnet_error.isHidden()
+    dialog.deleteLater()
+
+
+def test_checkboxes_are_drawn_in_the_accent_colour(qapp):
+    from PySide6.QtGui import QColor
+    from PySide6.QtWidgets import QCheckBox
+
+    style = theme.AccentStyle()
+    box = QCheckBox()
+    box.setStyle(style)
+    box.setChecked(True)
+    box.resize(24, 24)
+    on = box.grab().toImage()
+    box.setChecked(False)
+    off = box.grab().toImage()
+    mid = on.rect().center()
+    assert any(QColor(on.pixel(x, mid.y())).name() == theme.ACCENT.lower() for x in range(on.width()))
+    assert not any(QColor(off.pixel(x, mid.y())).name() == theme.ACCENT.lower() for x in range(off.width()))
+    box.deleteLater()
