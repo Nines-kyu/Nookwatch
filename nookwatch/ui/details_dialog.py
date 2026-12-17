@@ -11,7 +11,6 @@ from datetime import timedelta
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics, QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -30,7 +29,7 @@ from PySide6.QtWidgets import (
 )
 
 from nookwatch.core import merge, names
-from nookwatch.core.storage import DEVICE_TYPES, Device, Store, utcnow
+from nookwatch.core.storage import Device, Store, utcnow
 from nookwatch.ui import theme, type_icons
 from nookwatch.ui.history_view import HistoryView
 from nookwatch.ui.merge_dialog import run_merge, run_unmerge
@@ -77,11 +76,7 @@ class DeviceDetailsDialog(QDialog):
         self.auto_name = QLabel()
         self.auto_name.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         self.owner = QLineEdit()
-        self.type = QComboBox()
-        self.type.setEditable(True)
-        for text in DEVICE_TYPES:
-            icon = type_icons.icon_for(text)
-            self.type.addItem(icon, text) if icon else self.type.addItem(text)
+        self.type = type_icons.make_type_combo()
         self.star = StarToggle()
         self.star_label = QLabel()
         self.star.toggled.connect(self._star_changed)

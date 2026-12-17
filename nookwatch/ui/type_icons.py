@@ -95,3 +95,19 @@ def icon_for(type_name: str) -> QIcon | None:
         p.end()
         icon.addPixmap(pm)
     return icon
+
+
+def make_type_combo(parent=None):
+    """Editable combo of the type presets (with icons) that shows a muted "Choose type..." while empty."""
+    from PySide6.QtWidgets import QComboBox
+
+    from nookwatch.core.storage import DEVICE_TYPES
+
+    combo = QComboBox(parent)
+    combo.setEditable(True)
+    for text in DEVICE_TYPES:
+        icon = icon_for(text)
+        combo.addItem(icon, text) if icon else combo.addItem(text)
+    combo.lineEdit().setPlaceholderText("Choose type...")
+    combo.setCurrentText("")
+    return combo

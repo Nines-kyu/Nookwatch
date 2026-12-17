@@ -7,7 +7,6 @@ from PySide6.QtGui import QAction, QFontMetrics, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
-    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -23,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from nookwatch.core import history, merge
-from nookwatch.core.storage import DEVICE_TYPES, Device
+from nookwatch.core.storage import Device
 from nookwatch.ui import state, theme, type_icons
 from nookwatch.ui.controller import Controller
 from nookwatch.ui.models import (
@@ -58,12 +57,7 @@ class TypeDelegate(DeviceDelegate):
     """Editable combo box for the Type column (pick a common type or type your own)."""
 
     def createEditor(self, parent, option, index):
-        combo = QComboBox(parent)
-        combo.setEditable(True)
-        for text in DEVICE_TYPES:
-            icon = type_icons.icon_for(text)
-            combo.addItem(icon, text) if icon else combo.addItem(text)
-        return combo
+        return type_icons.make_type_combo(parent)
 
     def setEditorData(self, editor, index):
         editor.setCurrentText(index.data(Qt.ItemDataRole.EditRole) or "")

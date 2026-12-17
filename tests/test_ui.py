@@ -962,3 +962,20 @@ def test_history_summary_counts_only_monitored_time(env):
         == "Not seen online during the 12 min monitored in the last 7 days"
     far = t0 + timedelta(days=30)  # everything recorded is older than 7 days
     assert HistoryView(store, TV, clock=lambda: far).summary.text() == "Not monitored in the last 7 days"
+
+
+def test_type_combo_shows_a_placeholder_while_empty(env):
+    from nookwatch.ui import type_icons
+    from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    dialog = DeviceDetailsDialog(store, TV)
+    assert dialog.type.currentText() == "" and dialog.type.lineEdit().placeholderText() == "Choose type..."
+    assert not dialog.save_button.isEnabled()  # the placeholder is not a value
+    dialog.type.setCurrentText("TV")
+    assert dialog.save_button.isEnabled()
+    combo = type_icons.make_type_combo()
+    assert combo.currentText() == "" and combo.lineEdit().placeholderText() == "Choose type..."
+    assert combo.count() == 12
+    dialog.deleteLater()
