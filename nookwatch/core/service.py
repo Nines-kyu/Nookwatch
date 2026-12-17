@@ -5,9 +5,9 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from nookwatch.core import network, scanner
+from nookwatch.core import names, network, scanner, thispc
 from nookwatch.core.network import NetworkInfo
 from nookwatch.core.scanner import ScanResult
 from nookwatch.core.settings import Settings
@@ -20,6 +20,7 @@ log = logging.getLogger(__name__)
 class ScanCycle:
     info: NetworkInfo
     result: ScanResult
+    names: list[names.NameHit] = field(default_factory=list)
 
 
 def sweep(settings: Settings, stop: threading.Event | None = None, **scan_kwargs) -> ScanCycle:
@@ -27,11 +28,14 @@ def sweep(settings: Settings, stop: threading.Event | None = None, **scan_kwargs
     info = network.detect(settings)
     result = scanner.scan(info, stop=stop, **scan_kwargs)
     log.info("Scanned %s: %d devices in %.1fs", result.network, len(result.sightings), result.duration)
-    return ScanCycle(info, result)
+    return ScanCycle(info, result, thispc.name_hits(info))
 
 
 def record(store: Store, cycle: ScanCycle, settings: Settings) -> ApplyOutcome:
-    return store.apply_scan(cycle.result, offline_after=settings.offline_after_missed)
+    outcome = store.apply_scan(cycle.result, offline_after=settings.offline_after_missed)
+    for hit in cycle.names:
+        store.set_auto_name(hit.mac, hit.name, hit.source)
+    return outcome
 
 
 def run_once(store: Store, settings: Settings, sweep_fn: Callable[..., ScanCycle] = sweep) -> tuple[ScanCycle, ApplyOutcome]:

@@ -30,6 +30,8 @@ class NetworkInfo:
     gateway: str
     network: ipaddress.IPv4Network  # the subnet to sweep
     overridden: bool = False
+    # (ip, mac) of every active adapter of this computer, so all of them are recognised as "This PC".
+    local: tuple[tuple[str, str], ...] = ()
 
     @property
     def cidr(self) -> str:
@@ -105,4 +107,5 @@ def detect(settings: Settings | None = None, list_adapters: Callable[[], list[Ad
         gateway=adapter.gateway,
         network=network,
         overridden=bool(settings.subnet_override or settings.adapter_override),
+        local=tuple((a.ip, a.mac) for a in adapters if _usable(a) and a.mac),
     )

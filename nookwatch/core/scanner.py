@@ -120,9 +120,11 @@ def scan(
                 continue
             found.setdefault(entry.mac, Sighting(entry.ip, entry.mac, clock(), "table"))
 
-    # This machine never appears in its own ARP cache; add it from the adapter details.
-    if info.ip and info.mac and is_valid_unicast_mac(info.mac) and ipaddress.IPv4Address(info.ip) in network:
-        found.setdefault(info.mac, Sighting(info.ip, info.mac, clock(), "self"))
+    # This machine never appears in its own ARP cache; add it (and its other adapters on this
+    # network) from the adapter details, so it shows up even when SendARP says nothing.
+    for ip, mac in ((info.ip, info.mac), *info.local):
+        if ip and mac and is_valid_unicast_mac(mac) and ipaddress.IPv4Address(ip) in network:
+            found.setdefault(mac, Sighting(ip, mac, clock(), "self"))
 
     return ScanResult(
         network=str(network),

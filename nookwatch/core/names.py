@@ -7,6 +7,8 @@ higher-ranked one, so a router import isn't silently replaced by every mDNS brow
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 THIS_PC = "this_pc"
 IMPORT = "import"
 MDNS = "mdns"
@@ -21,6 +23,15 @@ LABELS = {
     MDNS: "mDNS (Bonjour)",
     NETBIOS: "NetBIOS",
 }
+
+
+@dataclass(frozen=True)
+class NameHit:
+    """An automatic name found for a device (by MAC), not stored yet."""
+
+    mac: str
+    name: str
+    source: str
 
 
 def rank(source: str) -> int:
