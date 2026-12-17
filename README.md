@@ -90,7 +90,26 @@ are deleted after each scan.
 
 Settings > "Start with Windows" adds a per-user `Nookwatch` value under
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` that starts the app in the
-tray. Unticking it removes that value again; nothing else is changed.
+tray. Unticking it removes that value again; nothing else is changed. The installed app registers its own
+`Nookwatch.exe` and repoints the value at start-up if the folder changed (a run from source never does that).
+
+## Packaging
+
+Needs the dev dependencies (`uv sync`; Nuitka is in the dev group) and, for the installer,
+[Inno Setup 6](https://jrsoftware.org/isinfo.php). Nuitka downloads its own C compiler on first use.
+
+```powershell
+scripts\build.ps1             # dist\Nookwatch\ and dist\Nookwatch-<version>-portable.zip
+scripts\build-installer.ps1   # dist\Nookwatch-Setup-<version>.exe (run build.ps1 first)
+```
+
+`dist\Nookwatch` is a standalone folder: `Nookwatch.exe` (windowed app) and `nookwatch-cli.exe` (the
+console tool; not `nookwatch.exe`, which Windows would treat as the same name as `Nookwatch.exe`).
+Qt and PySide6 stay as separate DLL/.pyd files (LGPL). The installer is per-user (no admin), adds a Start Menu
+shortcut, an optional desktop shortcut and optional start with Windows, upgrades in place, and on uninstall
+asks whether to keep the device database and settings in `%APPDATA%\Nookwatch`.
+Both use the AppUserModelID `NaviRosca.Nookwatch`, so notifications are titled "Nookwatch".
+`packaging/nookwatch.ico` is rendered from the in-code logo by `scripts/make_icon.py`.
 
 ## Refreshing the vendor list
 
