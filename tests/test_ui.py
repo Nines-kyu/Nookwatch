@@ -925,7 +925,7 @@ def test_details_lists_each_mac_with_its_own_address_and_time(env):
     dialog = DeviceDetailsDialog(store, PHONE)
     texts = [dialog.alias_list.item(i).text() for i in range(dialog.alias_list.count())]
     assert len(texts) == 2
-    assert texts[0].startswith(PHONE) and "192.168.1.20" in texts[0] and texts[0].endswith("(main)")
+    assert texts[0].startswith(PHONE) and "192.168.1.20" in texts[0] and "(main)" in texts[0]
     assert texts[1].startswith(NEW_PHONE) and "192.168.1.103" in texts[1] and "192.168.1.20" not in texts[1]
     assert not (dialog.alias_list.item(0).flags() & Qt.ItemFlag.ItemIsSelectable)  # only merged MACs can be unmerged
     assert f"192.168.1.103 via {NEW_PHONE} (merged)" in dialog.subtitle.text()

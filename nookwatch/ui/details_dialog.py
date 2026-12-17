@@ -215,8 +215,8 @@ class DeviceDetailsDialog(QDialog):
         self.alias_list.clear()
         for info in infos if aliases else []:  # every MAC with its own address and time, the main one first
             when = relative_time(info.seen) if info.seen else "unknown"
-            text = f"{info.mac}  -  {info.ip or 'address unknown'}  -  {when}"
-            self.alias_list.addItem(text + ("  (main)" if info.primary else ""))
+            text = f"{info.mac}{' (main)' if info.primary else ''}  -  {info.ip or 'address unknown'}  -  {when}"
+            self.alias_list.addItem(text)
             item = self.alias_list.item(self.alias_list.count() - 1)
             was = "" if info.primary else next(
                 (a.snapshot.get("name") or a.snapshot.get("auto_name") for a in aliases if a.alias_mac == info.mac), "")

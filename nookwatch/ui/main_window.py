@@ -106,6 +106,11 @@ class MainWindow(QMainWindow):
         self.filter_edit.setMinimumWidth(300)
         self.filter_edit.textChanged.connect(self.proxy.set_text)
         bar.addWidget(self.filter_edit)
+        self.duplicates_button = QPushButton()
+        self.duplicates_button.setToolTip("Devices that share a name are probably one device with several private MACs")
+        self.duplicates_button.clicked.connect(lambda: self.merge_same_name())
+        self.duplicates_button.hide()
+        bar.addWidget(self.duplicates_button)
         self.import_button = QPushButton("Import names...")
         self.import_button.setToolTip("Name devices from a list copied out of your router")
         self.import_button.clicked.connect(self.import_names)
@@ -345,7 +350,31 @@ class MainWindow(QMainWindow):
         self.model.reload()
         self._update_counts()
 
+    def _update_duplicates_button(self) -> None:
+        groups = merge.name_groups(self.model.devices())
+        extra = sum(len(g) - 1 for g in groups)
+        self.duplicates_button.setVisible(bool(groups))
+        self.duplicates_button.setText(f"Merge duplicates ({extra})")
+
+    def merge_same_name(self, device: Device | None = None) -> int:
+        """Merge devices that share a name into one, after one confirmation in the dialog. Never automatic."""
+        from nookwatch.ui.merge_group_dialog import MergeGroupDialog
+
+        groups = merge.name_groups(self.model.devices())
+        if not groups:
+            return 0
+        dialog = MergeGroupDialog(groups, [device] if device else None, self)
+        merged = 0
+        if dialog.exec() == dialog.DialogCode.Accepted:
+            merged = self.controller.store.merge_many(dialog.target_mac, dialog.source_macs)
+            self.reload()
+            self.scan_label.setText(f"Merged {merged} device{'s' if merged != 1 else ''} into one")
+            self.devices_edited.emit()
+        dialog.deleteLater()
+        return merged
+
     def _update_counts(self) -> None:
+        self._update_duplicates_button()
         devices = [self.model.device_at(r) for r in range(self.model.rowCount())]
         counts = {
             "Online": sum(d.online for d in devices),
@@ -464,6 +493,10 @@ class MainWindow(QMainWindow):
                                lambda h=h: self._merge_into(d, h))
             if others:
                 menu.addAction("Merge into...", lambda: self.merge_device(d))
+            same = merge.group_of(d, self.model.devices())
+            if same:
+                menu.addAction(f"Merge devices with the same name ({len(same)})...",
+                               lambda: self.merge_same_name(d))
             for alias in store.aliases_of(d.mac):
                 menu.addAction(f"Unmerge {alias.alias_mac}", lambda a=alias.alias_mac: self.unmerge_device(a))
             menu.addSeparator()

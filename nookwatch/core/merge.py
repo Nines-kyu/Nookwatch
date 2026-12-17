@@ -74,3 +74,34 @@ def suggestions(devices: list[Device]) -> dict[str, list[Device]]:
     """For every device, the devices it may be a duplicate of (only entries with at least one hint)."""
     result = {d.mac: suggest(d, devices) for d in devices}
     return {mac: found for mac, found in result.items() if found}
+
+
+def _identifying_name(d: Device) -> str:
+    """The name used to group duplicates; the computer's own and the gateway's generated names don't identify."""
+    if d.name_is_auto and d.auto_source in (names.THIS_PC, names.GATEWAY):
+        return ""
+    return d.display_name
+
+
+def name_groups(devices: Iterable[Device]) -> list[list[Device]]:
+    """Sets of devices that share one name (e.g. the same phone on three private MACs, one per SSID).
+
+    A group needs at least two devices and at least one private MAC. Suggestions only: the user decides.
+    """
+    by_key: dict[str, list[Device]] = {}
+    for d in devices:
+        key = _key(_identifying_name(d))
+        if len(key) >= MIN_NAME_LENGTH:
+            by_key.setdefault(key, []).append(d)
+    groups = [g for g in by_key.values() if len(g) >= 2 and any(d.private_mac for d in g)]
+    return sorted(groups, key=lambda g: (-len(g), _key(g[0].display_name)))
+
+
+def group_of(device: Device, devices: Iterable[Device]) -> list[Device]:
+    return next((g for g in name_groups(devices) if any(d.mac == device.mac for d in g)), [])
+
+
+def choose_main(group: Iterable[Device]) -> Device:
+    """The device to keep as the main one: the one with the most the user has invested in it
+    (known, named, owner/notes), then the oldest."""
+    return max(group, key=lambda d: (d.known, bool(d.name), bool(d.owner or d.notes), -d.first_seen.timestamp()))

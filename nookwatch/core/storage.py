@@ -392,6 +392,15 @@ class Store:
                 count += self.set_auto_name(device_mac, name, names.IMPORT)
         return count
 
+    def merge_many(self, target_mac: str, source_macs: Iterable[str]) -> int:
+        """Merge several devices into one. Returns how many were merged."""
+        count = 0
+        for mac in source_macs:
+            if mac != target_mac and self.device(mac) is not None:
+                self.merge_devices(mac, target_mac)
+                count += 1
+        return count
+
     def unmerge(self, alias_mac: str) -> Device:
         """Split an alias back out into its own device, as it was when it was merged."""
         row = self.conn.execute("SELECT * FROM device_aliases WHERE alias_mac = ?", (alias_mac,)).fetchone()
