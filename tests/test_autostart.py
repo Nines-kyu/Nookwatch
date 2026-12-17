@@ -42,3 +42,30 @@ def test_is_current_detects_stale_path(tmp_path):
     key = FakeRunKey({"Nookwatch": '"C:\\old\\pythonw.exe" -m nookwatch.ui.app --minimized'})
     assert autostart.is_enabled(key)
     assert not autostart.is_current(key, str(tmp_path / "python.exe"))
+
+
+def test_compiled_app_registers_its_own_exe(tmp_path):
+    exe = tmp_path / "Nookwatch.exe"
+    assert autostart.command_line(str(exe), frozen=True) == f'"{exe}" --minimized'
+    key = FakeRunKey()
+    autostart.set_enabled(True, key, str(exe), frozen=True)
+    assert key.values["Nookwatch"] == f'"{exe}" --minimized'
+    assert autostart.is_current(key, str(exe), frozen=True)
+
+
+def test_refresh_repoints_a_stale_entry_when_compiled(tmp_path):
+    new = tmp_path / "new" / "Nookwatch.exe"
+    key = FakeRunKey({"Nookwatch": '"C:\\old\\Nookwatch.exe" --minimized'})
+    assert autostart.refresh(key, str(new), frozen=True)
+    assert key.values["Nookwatch"] == f'"{new}" --minimized'
+    assert not autostart.refresh(key, str(new), frozen=True)  # already current
+
+
+def test_refresh_never_turns_autostart_on_or_runs_from_source(tmp_path):
+    exe = str(tmp_path / "Nookwatch.exe")
+    off = FakeRunKey()
+    assert not autostart.refresh(off, exe, frozen=True)
+    assert off.values == {}
+    stale = FakeRunKey({"Nookwatch": '"C:\\old\\Nookwatch.exe" --minimized'})
+    assert not autostart.refresh(stale, exe, frozen=False)  # source runs leave an installed entry alone
+    assert stale.values["Nookwatch"].startswith('"C:\\old')

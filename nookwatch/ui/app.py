@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QSystemTrayIcon
 
-from nookwatch.core import autostart
+from nookwatch.core import appid, autostart
 from nookwatch.core import settings as settings_mod
 from nookwatch.core.settings import Settings
 from nookwatch.core.storage import ApplyOutcome, Store
@@ -192,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     args, qt_args = parser.parse_known_args(argv[1:])
 
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    appid.set_current_process_id()
     qapp = QApplication([argv[0], *qt_args])
     qapp.setApplicationName("Nookwatch")
     theme.apply(qapp)
@@ -206,6 +207,10 @@ def main(argv: list[str] | None = None) -> int:
 
     store = Store()
     settings = settings_mod.load()
+    try:
+        autostart.refresh()
+    except OSError as exc:
+        log.warning("could not refresh the start-with-Windows entry: %s", exc)
     app = NookwatchApp(store, settings)
 
     def on_connection() -> None:

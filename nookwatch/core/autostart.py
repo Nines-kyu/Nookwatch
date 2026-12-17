@@ -48,9 +48,21 @@ class WinRegRunKey:
             pass
 
 
-def command_line(executable: str | None = None) -> str:
-    """Command that starts the tray app minimised, using the windowless interpreter if there is one."""
+def is_frozen() -> bool:
+    """True when running as the compiled Nookwatch.exe (Nuitka sets __compiled__, PyInstaller sets sys.frozen)."""
+    return "__compiled__" in globals() or bool(getattr(sys, "frozen", False))
+
+
+def command_line(executable: str | None = None, frozen: bool | None = None) -> str:
+    """Command that starts the tray app minimised.
+
+    The compiled app registers its own exe; from source it uses the windowless interpreter if there is one.
+    """
     exe = Path(executable or sys.executable)
+    if frozen is None:
+        frozen = is_frozen()
+    if frozen:
+        return f'"{exe}" --minimized'
     pythonw = exe.with_name("pythonw.exe")
     if pythonw.exists():
         exe = pythonw
@@ -62,15 +74,34 @@ def is_enabled(key: RunKey | None = None) -> bool:
     return key.get(VALUE_NAME) is not None
 
 
-def is_current(key: RunKey | None = None, executable: str | None = None) -> bool:
+def is_current(key: RunKey | None = None, executable: str | None = None, frozen: bool | None = None) -> bool:
     """Enabled and pointing at this installation."""
     key = key or WinRegRunKey()
-    return key.get(VALUE_NAME) == command_line(executable)
+    return key.get(VALUE_NAME) == command_line(executable, frozen)
 
 
-def set_enabled(enabled: bool, key: RunKey | None = None, executable: str | None = None) -> None:
+def set_enabled(
+    enabled: bool, key: RunKey | None = None, executable: str | None = None, frozen: bool | None = None
+) -> None:
     key = key or WinRegRunKey()
     if enabled:
-        key.set(VALUE_NAME, command_line(executable))
+        key.set(VALUE_NAME, command_line(executable, frozen))
     else:
         key.delete(VALUE_NAME)
+
+
+def refresh(key: RunKey | None = None, executable: str | None = None, frozen: bool | None = None) -> bool:
+    """If start-with-Windows is on but points somewhere else (app moved, reinstalled, upgraded), repoint it.
+
+    Only the compiled app does this: a run from source must not take over an installed copy's entry.
+    Never turns the setting on. Returns True when the value was rewritten.
+    """
+    if frozen is None:
+        frozen = is_frozen()
+    if not frozen:
+        return False
+    key = key or WinRegRunKey()
+    if key.get(VALUE_NAME) is None or is_current(key, executable, frozen):
+        return False
+    key.set(VALUE_NAME, command_line(executable, frozen))
+    return True
