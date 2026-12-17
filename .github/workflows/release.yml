@@ -1,0 +1,127 @@
+name: Release
+
+# Push a tag like v0.2.0 to build the installer and the portable zip and open a DRAFT release.
+# "Run workflow" by hand does the same build as a dry run: the files are kept as a workflow
+# artifact, no release is created.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the project version
+        id: version
+        run: |
+          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])"
+          if (-not $version) { throw 'Could not read the version from pyproject.toml' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "pyproject.toml version: $version"
+
+      - name: Tag must match the version in pyproject.toml
+        if: github.ref_type == 'tag'
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $expected = 'v${{ steps.version.outputs.version }}'
+          if ($tag -ne $expected) {
+            throw "Tag $tag does not match pyproject.toml (expected $expected). Fix the version or re-tag."
+          }
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Install dependencies from uv.lock (including the dev group)
+        run: uv sync --locked
+
+      - name: Run the tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run pytest -q
+
+      - name: Cache Nuitka (compiler and downloads)
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\Nuitka
+          key: nuitka-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: nuitka-${{ runner.os }}-
+
+      - name: Build Nookwatch.exe, nookwatch-cli.exe and the portable zip
+        run: ./scripts/build.ps1
+
+      - name: Install Inno Setup if the runner lacks it
+        run: |
+          $known = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          )
+          if (-not ($known | Where-Object { Test-Path $_ })) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build the installer
+        run: ./scripts/build-installer.ps1
+
+      - name: SHA-256 checksums
+        run: |
+          $v = '${{ steps.version.outputs.version }}'
+          Set-Location dist
+          $files = "Nookwatch-Setup-$v.exe", "Nookwatch-$v-portable.zip"
+          $lines = foreach ($f in $files) {
+            if (-not (Test-Path $f)) { throw "Missing $f" }
+            "$((Get-FileHash $f -Algorithm SHA256).Hash.ToLower())  $f"
+          }
+          $lines | Set-Content SHA256SUMS.txt -Encoding ascii
+          Get-Content SHA256SUMS.txt
+
+      - name: Release notes from the template
+        if: github.ref_type == 'tag'
+        run: |
+          $template = Get-Content .github/release-notes.md -Raw
+          $sums = (Get-Content dist/SHA256SUMS.txt -Raw).TrimEnd()
+          $template.Replace('{{VERSION}}', '${{ steps.version.outputs.version }}').Replace('{{CHECKSUMS}}', $sums) |
+            Set-Content release-notes.md -Encoding utf8
+
+      - name: Keep the files as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: nookwatch-${{ steps.version.outputs.version }}
+          path: |
+            dist/Nookwatch-Setup-*.exe
+            dist/Nookwatch-*-portable.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create the draft release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3.0.0
+        with:
+          draft: true
+          name: Nookwatch ${{ steps.version.outputs.version }}
+          body_path: release-notes.md
+          fail_on_unmatched_files: true
+          files: |
+            dist/Nookwatch-Setup-${{ steps.version.outputs.version }}.exe
+            dist/Nookwatch-${{ steps.version.outputs.version }}-portable.zip
+            dist/SHA256SUMS.txt
