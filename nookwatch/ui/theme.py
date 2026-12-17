@@ -6,7 +6,9 @@ pair that is actually used is checked against WCAG AA (4.5:1) in tests/test_them
 
 from __future__ import annotations
 
-from PySide6.QtGui import QColor, QPalette
+from PySide6.QtCore import QRectF, Qt
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtWidgets import QProxyStyle, QStyle
 
 # Surfaces
 BG = "#1a1d21"  # window
@@ -134,6 +136,14 @@ QTableView::item:selected {{ background: {SELECTION}; }}
 QTableView::item:selected:hover {{ background: {SELECTION}; }}
 QTableView QLineEdit, QTableView QComboBox {{ border-radius: 4px; padding: 2px 6px; }}
 
+QCheckBox {{ spacing: 8px; }}
+QCheckBox::indicator {{ width: 18px; height: 18px; }}
+QGroupBox {{ border: 1px solid {BORDER}; border-radius: {RADIUS}px; margin-top: 14px; padding: 12px 10px 8px 10px; }}
+QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {TEXT_MUTED}; }}
+QPlainTextEdit, QListWidget, QTableWidget {{
+    background: {SURFACE}; border: 1px solid {BORDER}; border-radius: {RADIUS}px; padding: 4px;
+}}
+QPlainTextEdit:focus {{ border-color: {ACCENT}; }}
 QStatusBar {{ background: {BG}; color: {TEXT_MUTED}; }}
 QStatusBar::item {{ border: none; }}
 QMenu {{ background: {SURFACE_ALT}; border: 1px solid {BORDER}; border-radius: 6px; padding: 4px; }}
@@ -152,8 +162,46 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 """
 
 
+class AccentStyle(QProxyStyle):
+    """Fusion, with check boxes drawn in the theme: dark box, blue fill and a check mark when ticked."""
+
+    def __init__(self):
+        super().__init__("Fusion")
+
+    def drawPrimitive(self, element, option, painter, widget=None):
+        if element != QStyle.PrimitiveElement.PE_IndicatorCheckBox:
+            return super().drawPrimitive(element, option, painter, widget)
+        state = option.state
+        enabled = bool(state & QStyle.StateFlag.State_Enabled)
+        checked = bool(state & QStyle.StateFlag.State_On)
+        hover = enabled and bool(state & QStyle.StateFlag.State_MouseOver)
+        focus = enabled and bool(state & QStyle.StateFlag.State_HasFocus)
+        r = QRectF(option.rect).adjusted(1.5, 1.5, -1.5, -1.5)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if checked:
+            fill = ACCENT_HOVER if hover else ACCENT
+            painter.setPen(QPen(QColor(fill), 1.2))
+            painter.setBrush(QColor(fill if enabled else PILL_BG))
+        else:
+            edge = ACCENT if (hover or focus) else OFFLINE
+            painter.setPen(QPen(QColor(edge if enabled else BORDER), 1.2))
+            painter.setBrush(QColor(SURFACE))
+        painter.drawRoundedRect(r, 4, 4)
+        if checked:
+            mark = QPainterPath()
+            mark.moveTo(r.left() + r.width() * 0.24, r.top() + r.height() * 0.54)
+            mark.lineTo(r.left() + r.width() * 0.43, r.top() + r.height() * 0.72)
+            mark.lineTo(r.left() + r.width() * 0.77, r.top() + r.height() * 0.30)
+            painter.setPen(QPen(QColor(TEXT_ON_ACCENT if enabled else TEXT_MUTED), 2.0, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(mark)
+        painter.restore()
+
+
 def apply(app) -> None:
-    """Fusion style + dark palette + stylesheet for the whole application."""
-    app.setStyle("Fusion")
+    """Accent style (Fusion) + dark palette + stylesheet for the whole application."""
+    app.setStyle(AccentStyle())
     app.setPalette(palette())
     app.setStyleSheet(stylesheet())

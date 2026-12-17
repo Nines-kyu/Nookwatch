@@ -77,13 +77,17 @@ class SettingsDialog(QDialog):
         self.subnet = QLineEdit(settings.subnet_override)
         self.subnet.setPlaceholderText("Automatic (e.g. 192.168.1.0/24)")
         self.subnet_error = QLabel()
-        self.subnet_error.setStyleSheet("color: #c62828")
+        self.subnet_error.setStyleSheet("color: #ff8a80")
+        self.subnet_error.hide()
         self.subnet.textChanged.connect(self._validate)
 
         net = QFormLayout()
         net.addRow("Adapter", self.adapter)
-        net.addRow("Subnet", self.subnet)
-        net.addRow("", self.subnet_error)
+        subnet_field = QVBoxLayout()  # the error sits under the field and only takes room when there is one
+        subnet_field.setSpacing(4)
+        subnet_field.addWidget(self.subnet)
+        subnet_field.addWidget(self.subnet_error)
+        net.addRow("Subnet", subnet_field)
         net_box = QGroupBox("Network")
         net_box.setLayout(net)
 
@@ -130,6 +134,7 @@ class SettingsDialog(QDialog):
             except ValueError:
                 error = "Not a valid IPv4 subnet (use CIDR, e.g. 192.168.1.0/24)"
         self.subnet_error.setText(error)
+        self.subnet_error.setVisible(bool(error))
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(not error)
         return not error
 
