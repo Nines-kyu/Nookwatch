@@ -6,6 +6,8 @@ asks first if there are unsaved changes.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFontMetrics, QGuiApplication
 from PySide6.QtWidgets import (
@@ -40,11 +42,12 @@ NOTES_LINES = 4
 
 
 class DeviceDetailsDialog(QDialog):
-    def __init__(self, store: Store, mac: str, parent=None, clock=utcnow):
+    def __init__(self, store: Store, mac: str, parent=None, clock=utcnow, gap=None):
         super().__init__(parent)
         self.store = store
         self.mac = mac
         self.clock = clock
+        self.gap = gap or timedelta(minutes=30)
         self.history: HistoryView | None = None
         self.changed = False  # anything saved, merged or unmerged
         self._loading = False
@@ -246,7 +249,7 @@ class DeviceDetailsDialog(QDialog):
         if self.history is not None:
             self.body.removeWidget(self.history)
             self.history.deleteLater()
-        self.history = HistoryView(self.store, d.mac, d.first_seen, self.clock, self)
+        self.history = HistoryView(self.store, d.mac, d.first_seen, self.clock, self, self.gap)
         self.body.addWidget(self.history)
 
     # -------------------------------------------------------------- editing

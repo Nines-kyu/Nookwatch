@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from nookwatch.core import merge
+from nookwatch.core import history, merge
 from nookwatch.core.storage import DEVICE_TYPES, Device
 from nookwatch.ui import state, theme, type_icons
 from nookwatch.ui.controller import Controller
@@ -414,7 +414,8 @@ class MainWindow(QMainWindow):
         """Show the details dialog; returns True if anything was changed."""
         from nookwatch.ui.details_dialog import DeviceDetailsDialog
 
-        dialog = DeviceDetailsDialog(self.controller.store, device.mac, self)
+        dialog = DeviceDetailsDialog(self.controller.store, device.mac, self,
+                                       gap=history.watch_gap(self.controller.settings))
         dialog.exec()
         changed = dialog.changed
         dialog.deleteLater()

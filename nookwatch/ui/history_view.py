@@ -123,9 +123,9 @@ def describe_session(item: history.Interval) -> str:
 
 class HistoryView(QWidget):
     def __init__(self, store: Store, mac: str, first_seen: datetime | None = None,
-                 clock: Callable[[], datetime] = utcnow, parent=None):
+                 clock: Callable[[], datetime] = utcnow, parent=None, gap: timedelta = timedelta(minutes=30)):
         super().__init__(parent)
-        self.store, self.mac, self.first_seen, self.clock = store, mac, first_seen, clock
+        self.store, self.mac, self.first_seen, self.clock, self.gap = store, mac, first_seen, clock, gap
         self.range = QComboBox()
         for text, days in RANGES:
             self.range.addItem(text, days)
@@ -180,11 +180,16 @@ class HistoryView(QWidget):
             self.sessions.addItem(describe_session(item))
         if not items:
             self.sessions.addItem("No online time recorded in this period")
-        # Only count the time Nookwatch could have known about.
-        start = max(since, self.first_seen) if self.first_seen else since
-        share = history.online_share(items, start, now)
-        total = sum(i.seconds for i in items)
-        self.summary.setText(
-            f"Online {history.format_duration(total)} in the last {self.days} days"
-            f" ({round(share * 100)}% of the time since {start.astimezone():%d %b})" if items
-            else f"Not seen online in the last {self.days} days")
+        # Only time Nookwatch was actually scanning counts: not before it knew the device, not while it was closed.
+        watched = history.monitored(self.store.scan_times(since - self.gap), now, since, self.gap)
+        watched_seconds = sum(i.seconds for i in watched)
+        online_seconds = sum(i.seconds for i in history.intersect(items, watched))
+        window = f"in the last {self.days} days"
+        if watched_seconds <= 0:
+            self.summary.setText(f"Not monitored {window}")
+        elif online_seconds <= 0:
+            self.summary.setText(f"Not seen online during the {history.format_duration(watched_seconds)} "
+                                 f"monitored {window}")
+        else:
+            self.summary.setText(f"Online {history.format_duration(online_seconds)} of "
+                                 f"{history.format_duration(watched_seconds)} monitored {window}")

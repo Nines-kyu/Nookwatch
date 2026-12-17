@@ -576,6 +576,12 @@ class Store:
         rows = self.conn.execute(query + " ORDER BY started_at, id", args)
         return [Session(r["mac"], parse_time(r["started_at"]), parse_time(r["ended_at"])) for r in rows]
 
+    def scan_times(self, since: datetime) -> list[datetime]:
+        """Start times of the successful scans since `since`, oldest first."""
+        rows = self.conn.execute(
+            "SELECT started_at FROM scan_runs WHERE error = '' AND started_at >= ? ORDER BY started_at", (_iso(since),))
+        return [parse_time(r["started_at"]) for r in rows]
+
     def prune(self, retention_days: int, now: datetime | None = None) -> int:
         """Drop history older than the retention period. Returns the number of sessions removed."""
         cutoff = _iso((now or utcnow()) - timedelta(days=max(1, retention_days)))

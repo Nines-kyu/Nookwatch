@@ -933,3 +933,32 @@ def test_details_lists_each_mac_with_its_own_address_and_time(env):
     dialog.alias_list.setCurrentRow(1)
     assert dialog.unmerge_button.isEnabled()
     dialog.deleteLater()
+
+
+def test_history_summary_counts_only_monitored_time(env):
+    from nookwatch.ui.history_view import HistoryView
+
+    store, sweep, controller = env
+    t0 = datetime(2026, 12, 10, 8, 0, tzinfo=timezone.utc)
+
+    def scan_at(minutes, present):
+        t = t0 + timedelta(minutes=minutes)
+        sg = [Sighting("192.168.1.100", TV, t, "arp")] if present else []
+        store.apply_scan(ScanResult("192.168.1.0/24", t, t + timedelta(seconds=2), 254, sg), offline_after=3)
+
+    for minutes in (0, 5, 10):
+        scan_at(minutes, True)
+    now = t0 + timedelta(minutes=12)
+    view = HistoryView(store, TV, clock=lambda: now, gap=timedelta(minutes=25))
+    # Scans cover 0..12 min (the last one was recent); the device was online throughout: no "0% since" nonsense.
+    assert view.summary.text() == "Online 12 min of 12 min monitored in the last 7 days"
+    scan_at(300, True)  # Nookwatch was closed in between
+    later = t0 + timedelta(hours=5, minutes=2)
+    view = HistoryView(store, TV, clock=lambda: later, gap=timedelta(minutes=25))
+    assert "monitored in the last 7 days" in view.summary.text() and "%" not in view.summary.text()
+    # 0-10 min and 300-302 min were watched; the ~5 hours in between don't count as monitored or online
+    assert view.summary.text() == "Online 12 min of 12 min monitored in the last 7 days"
+    assert HistoryView(store, "aa:aa:aa:00:00:99", clock=lambda: later, gap=timedelta(minutes=25)).summary.text() \
+        == "Not seen online during the 12 min monitored in the last 7 days"
+    far = t0 + timedelta(days=30)  # everything recorded is older than 7 days
+    assert HistoryView(store, TV, clock=lambda: far).summary.text() == "Not monitored in the last 7 days"

@@ -204,10 +204,36 @@ def test_daily_slices_split_a_session_over_midnight():
     assert days[2].segments == () and days[2].online_seconds == 0
 
 
-def test_online_share_and_duration_format():
-    items = [history.Interval(at(0), at(30))]
-    assert history.online_share(items, at(0), at(60)) == 0.5
-    assert history.online_share(items, at(0), at(0)) == 0.0
-    assert history.online_share(items, at(10), at(20)) == 1.0
+def test_monitored_time_only_counts_stretches_with_scans():
+    gap = timedelta(minutes=30)
+    scans = [at(0), at(5), at(10), at(15), at(600), at(605)]  # closed between minute 15 and 600
+    got = history.monitored(scans, at(608), at(-100), gap)
+    assert [(i.start, i.end) for i in got] == [(at(0), at(15)), (at(600), at(608))]  # to "now": a scan was recent
+    stale = history.monitored(scans, at(900), at(-100), gap)
+    assert [(i.start, i.end) for i in stale] == [(at(0), at(15)), (at(600), at(605))]  # not watching now
+    assert [(i.start, i.end) for i in history.monitored(scans, at(608), at(8), gap)] == [
+        (at(8), at(15)), (at(600), at(608))]  # clipped to the range
+    assert history.monitored([], at(10), at(0), gap) == []
+    assert history.monitored([at(0)], at(100), at(0), gap) == []  # one old scan says nothing
+
+
+def test_online_counts_only_inside_monitored_time():
+    online = [history.Interval(at(0), at(100))]
+    watched = [history.Interval(at(10), at(20)), history.Interval(at(90), at(120))]
+    got = history.intersect(online, watched)
+    assert [(i.start, i.end) for i in got] == [(at(10), at(20)), (at(90), at(100))]
+    assert history.intersect(online, []) == []
+
+
+def test_watch_gap_follows_the_settings():
+    assert history.watch_gap(Settings(scan_interval_minutes=5, offline_after_missed=3)) == timedelta(minutes=25)
+    assert history.watch_gap(Settings(scan_interval_minutes=1, offline_after_missed=1)) == timedelta(minutes=15)
+
+
+def test_scan_times_are_successful_scans_only(store):
+    scan(store, 0, ("192.168.1.20", PHONE))
+    scan(store, 5, ("192.168.1.20", PHONE))
+    store.record_failed_scan(at(7), "no adapter")
+    assert store.scan_times(at(-1)) == [at(0), at(5)] and store.scan_times(at(3)) == [at(5)]
     assert [history.format_duration(x) for x in (20, 120, 3600, 5400, 90000, 86400)] == [
         "under a minute", "2 min", "1 h", "1 h 30 min", "1 d 1 h", "1 d"]

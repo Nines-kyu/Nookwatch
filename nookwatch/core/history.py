@@ -43,6 +43,45 @@ def intervals(sessions: Iterable[Session], now: datetime, since: datetime | None
     return merged
 
 
+def watch_gap(settings) -> timedelta:
+    """Longer than this between two scans means Nookwatch wasn't watching (asleep, closed), not that nothing
+    changed. (Missed scans before a device is called offline, plus a margin.)"""
+    return timedelta(minutes=max(15, (settings.offline_after_missed + 1) * settings.scan_interval_minutes + 5))
+
+
+def _merge(spans: list[tuple[datetime, datetime]]) -> list[Interval]:
+    out: list[Interval] = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1].end:
+            out[-1] = Interval(out[-1].start, max(out[-1].end, end))
+        else:
+            out.append(Interval(start, end))
+    return out
+
+
+def monitored(scan_times: Iterable[datetime], now: datetime, since: datetime, gap: timedelta) -> list[Interval]:
+    """The stretches of [since, now] Nookwatch was actually scanning: from one scan to the next when they
+    are less than `gap` apart, and from the last scan to now if that is recent."""
+    times = sorted(scan_times)
+    spans = [(a, b) for a, b in zip(times, times[1:]) if b - a <= gap]
+    if times and now - times[-1] <= gap:
+        spans.append((times[-1], now))
+    clipped = [(max(a, since), min(b, now)) for a, b in spans if b > since and a < now]
+    return _merge([(a, b) for a, b in clipped if b > a])
+
+
+def intersect(a: Iterable[Interval], b: Iterable[Interval]) -> list[Interval]:
+    """The parts of `a` that lie inside `b`."""
+    b = list(b)
+    out = []
+    for x in a:
+        for y in b:
+            start, end = max(x.start, y.start), min(x.end, y.end)
+            if end > start:
+                out.append(Interval(start, end, x.ongoing and end == x.end))
+    return sorted(out, key=lambda i: i.start)
+
+
 @dataclass(frozen=True)
 class DaySlice:
     day: date
@@ -71,14 +110,6 @@ def daily_slices(items: Iterable[Interval], days: int, now: datetime, tz: tzinfo
                 spans.append(item)
         out.append(DaySlice(day, tuple(segments), total, tuple(spans)))
     return out
-
-
-def online_share(items: Iterable[Interval], window_start: datetime, now: datetime) -> float:
-    """Fraction (0..1) of [window_start, now] the device was online."""
-    span = (now - window_start).total_seconds()
-    if span <= 0:
-        return 0.0
-    return min(1.0, sum(i.seconds for i in items) / span)
 
 
 def format_duration(seconds: float) -> str:
