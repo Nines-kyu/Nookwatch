@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "pyside6-essentials>=6.8",
+    "zeroconf>=0.140",
 ]
 
 [project.scripts]

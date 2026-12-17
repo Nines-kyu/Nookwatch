@@ -18,6 +18,8 @@ class Settings:
     scan_interval_minutes: int = 5
     offline_after_missed: int = 3
     notify_new_devices: bool = True
+    # Names looked up during a scan (no listeners between scans)
+    mdns_enabled: bool = True
     # Network override: empty means auto-detect.
     adapter_override: str = ""  # adapter friendly name or description
     subnet_override: str = ""  # CIDR, e.g. "192.168.1.0/24"
