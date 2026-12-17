@@ -254,6 +254,9 @@ def preview(entries: Iterable[ImportEntry], devices: Iterable[Device],
 
 def apply(store: Store, rows: Iterable[PreviewRow]) -> int:
     """Store the previewed names as automatic names (source: import). Returns how many were written."""
+    rows = list(rows)
+    # Every MAC in the list is remembered, also those not on the network now: they get named when they appear.
+    store.remember_imports((r.entry.mac, r.entry.hostname) for r in rows if r.entry.mac)
     count = 0
     for row in rows:
         if row.applies and row.device is not None:

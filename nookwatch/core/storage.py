@@ -73,11 +73,19 @@ MIGRATIONS: list[str] = [
     CREATE INDEX idx_sessions_ended ON sessions(ended_at);
     INSERT INTO sessions (mac, started_at) SELECT mac, last_seen FROM devices WHERE online = 1;
     """,
+    # v5: MAC -> name pairs from router imports, so a device that joins later still gets its name.
+    """
+    CREATE TABLE imported_names (
+        mac          TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        imported_at  TEXT NOT NULL
+    );
+    """,
 ]
 
 EDITABLE_FIELDS = {"name", "owner", "type", "known", "notes", "acknowledged"}
-DEVICE_TYPES = ["", "Phone", "Laptop", "Desktop", "Tablet", "TV", "Console", "Speaker", "Camera",
-                "Printer", "Router", "Access point", "Smart home", "Wearable", "Server", "Other"]
+DEVICE_TYPES = ["", "Phone", "Laptop", "PC", "Tablet", "TV", "Camera", "Console", "Router", "Smart device",
+                "Printer", "Other"]
 
 
 def _iso(dt: datetime) -> str:
@@ -330,6 +338,35 @@ class Store:
                 self._open_session(target_mac, _iso(source.last_seen if source.online else target.last_seen))
             elif not merged["online"] and has_open:
                 self._close_session(target_mac, merged["last_seen"])
+
+    # -------------------------------------------------------------- imported names
+
+    def remember_imports(self, pairs: Iterable[tuple[str, str]], now: datetime | None = None) -> int:
+        """Remember (MAC, name) pairs from a router import; the newest import of a MAC wins."""
+        ts = _iso(now or utcnow())
+        rows = [(mac, " ".join(name.split()), ts) for mac, name in pairs if mac and " ".join(name.split())]
+        with self.conn:
+            self.conn.executemany(
+                "INSERT INTO imported_names (mac, name, imported_at) VALUES (?, ?, ?)"
+                " ON CONFLICT(mac) DO UPDATE SET name = excluded.name, imported_at = excluded.imported_at", rows)
+        return len(rows)
+
+    def imported_names(self) -> dict[str, str]:
+        return {r["mac"]: r["name"] for r in self.conn.execute("SELECT mac, name FROM imported_names")}
+
+    def apply_imported_names(self) -> int:
+        """Give remembered import names to devices (or their merged MACs) that don't have them yet."""
+        remembered = self.imported_names()
+        if not remembered:
+            return 0
+        count = 0
+        macs = {r["mac"]: r["mac"] for r in self.conn.execute("SELECT mac FROM devices")}
+        macs.update(self.aliases())  # a merged MAC maps to its device
+        for mac, device_mac in macs.items():
+            name = remembered.get(mac)
+            if name:
+                count += self.set_auto_name(device_mac, name, names.IMPORT)
+        return count
 
     def unmerge(self, alias_mac: str) -> Device:
         """Split an alias back out into its own device, as it was when it was merged."""

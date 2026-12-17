@@ -53,6 +53,14 @@ def lookup_names(
     return hits
 
 
+def gateway_hits(info: NetworkInfo, result: ScanResult) -> list[names.NameHit]:
+    """The default gateway is the router: name it "Router (<IP>)" (weaker than mDNS or an import)."""
+    if not info.gateway:
+        return []
+    return [names.NameHit(s.mac, f"Router ({info.gateway})", names.GATEWAY)
+            for s in result.sightings if s.ip == info.gateway]
+
+
 def sweep(
     settings: Settings,
     stop: threading.Event | None = None,
@@ -68,6 +76,7 @@ def sweep(
     result = scanner.scan(info, stop=stop, **scan_kwargs)
     log.info("Scanned %s: %d devices in %.1fs", result.network, len(result.sightings), result.duration)
     hits = thispc.name_hits(info)
+    hits += gateway_hits(info, result)
     hits += lookup_names(settings, info, result, stop, named_macs, mdns_browse, netbios_lookup, already=hits)
     return ScanCycle(info, result, hits)
 
@@ -78,6 +87,7 @@ def record(store: Store, cycle: ScanCycle, settings: Settings) -> ApplyOutcome:
     outcome = store.apply_scan(cycle.result, offline_after=settings.offline_after_missed, session_gap=gap)
     for hit in cycle.names:
         store.set_auto_name(hit.mac, hit.name, hit.source)
+    store.apply_imported_names()  # names imported earlier for devices that only showed up now
     store.prune(settings.history_retention_days)
     return outcome
 

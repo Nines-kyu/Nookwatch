@@ -48,6 +48,7 @@ class DaySlice:
     day: date
     segments: tuple[tuple[float, float], ...]  # (start, end) as fractions of the day, 0..1
     online_seconds: float
+    spans: tuple[Interval, ...] = ()  # the whole interval behind each segment (for "from .. to .." hints)
 
 
 def daily_slices(items: Iterable[Interval], days: int, now: datetime, tz: tzinfo | None = None) -> list[DaySlice]:
@@ -61,13 +62,14 @@ def daily_slices(items: Iterable[Interval], days: int, now: datetime, tz: tzinfo
         day_start = datetime.combine(day, time.min, tzinfo=tz)
         day_end = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz)
         length = (day_end - day_start).total_seconds()  # 23/25 h on daylight-saving days
-        segments, total = [], 0.0
+        segments, spans, total = [], [], 0.0
         for item in items:
             start, end = max(item.start, day_start), min(item.end, day_end)
             if end > start:
                 total += (end - start).total_seconds()
                 segments.append(((start - day_start).total_seconds() / length, (end - day_start).total_seconds() / length))
-        out.append(DaySlice(day, tuple(segments), total))
+                spans.append(item)
+        out.append(DaySlice(day, tuple(segments), total, tuple(spans)))
     return out
 
 

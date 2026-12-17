@@ -12,15 +12,17 @@ from dataclasses import dataclass
 THIS_PC = "this_pc"
 IMPORT = "import"
 MDNS = "mdns"
+GATEWAY = "gateway"
 NETBIOS = "netbios"
 
 # Higher wins.
-PRIORITY = {THIS_PC: 40, IMPORT: 30, MDNS: 20, NETBIOS: 10}
+PRIORITY = {THIS_PC: 40, IMPORT: 30, MDNS: 20, GATEWAY: 15, NETBIOS: 10}
 
 LABELS = {
     THIS_PC: "this computer",
     IMPORT: "router list import",
     MDNS: "mDNS (Bonjour)",
+    GATEWAY: "the default gateway",
     NETBIOS: "NetBIOS",
 }
 

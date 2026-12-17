@@ -9,9 +9,20 @@ import re
 from collections.abc import Iterable
 
 from nookwatch.core import names
-from nookwatch.core.storage import Device
+from nookwatch.core.storage import Alias, Device
 
 MIN_NAME_LENGTH = 4  # "tv" or "pc" would match far too much
+
+
+def active_mac(device: Device, aliases: Iterable[Alias]) -> str:
+    """The MAC the device was last seen under: a merged MAC if it answered last (same time and address)."""
+    best = device.mac
+    newest = None
+    for a in aliases:
+        if a.last_seen and a.last_seen == device.last_seen and a.last_ip == device.last_ip:
+            if newest is None or a.last_seen > newest:
+                best, newest = a.alias_mac, a.last_seen
+    return best
 
 
 def _key(name: str) -> str:
