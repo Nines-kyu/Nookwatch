@@ -46,6 +46,7 @@ $common = @(
     '--include-package-data=nookwatch',
     '--include-package=zeroconf',
     '--include-package=ifaddr',
+    '--include-distribution-metadata=nookwatch',
     '--windows-icon-from-ico=packaging\nookwatch.ico',
     '--company-name=Navi Rosca',
     '--product-name=Nookwatch',

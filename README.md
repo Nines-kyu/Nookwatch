@@ -183,7 +183,7 @@ The README screenshots are rendered from made-up devices in a temporary database
 
 ### Releasing
 
-1. Bump `version` in `pyproject.toml` (and `__version__` in `nookwatch/__init__.py`), commit.
+1. Bump `version` in `pyproject.toml` (the only place; `nookwatch.__version__` reads it from the package metadata), run `uv sync` so the local metadata follows, commit.
 2. Tag it: `git tag vX.Y.Z`, then `git push origin vX.Y.Z`.
 3. The **Release** workflow (`.github/workflows/release.yml`) runs the tests, builds the installer and the
    portable zip, and creates a **draft** GitHub release with both files and `SHA256SUMS.txt`. It fails if the

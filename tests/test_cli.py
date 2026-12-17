@@ -81,3 +81,13 @@ def test_devices(fake_network, capsys):
     assert "Router" in out and "online NEW" in out and "4 devices" in out
     router_line = next(line for line in out.splitlines() if "Router" in line)
     assert "NEW" not in router_line
+
+
+def test_version_comes_from_pyproject():
+    import tomllib
+    from pathlib import Path
+
+    import nookwatch
+
+    pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    assert nookwatch.__version__ == tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
