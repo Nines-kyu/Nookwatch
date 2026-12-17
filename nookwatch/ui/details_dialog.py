@@ -192,11 +192,16 @@ class DeviceDetailsDialog(QDialog):
             return
         self._loading = True
         aliases = self.store.aliases_of(self.mac)
-        active = merge.active_mac(d, aliases)
+        infos = merge.mac_infos(d, aliases)
+        active = merge.active(d, aliases)
         self.setWindowTitle(f"Device details - {d.display_name or d.mac}")
         self.title.setText(d.display_name or d.maker or "Unnamed device")
         status = "Online" if d.online else "Offline"
-        where = f"{d.last_ip} via {active}" + (" (merged)" if active != d.mac else "") if d.last_ip else active
+        if aliases:  # pair the MAC that answered last with that MAC's own address
+            where = f"{active.ip} via {active.mac}" if active.ip else active.mac
+            where += "" if active.primary else " (merged)"
+        else:
+            where = f"{d.last_ip} via {d.mac}" if d.last_ip else d.mac
         self.subtitle.setText(f"{status}  -  {where}  -  {d.maker or 'Unknown maker'}")
         self.name.setText(d.name)
         self.name.setPlaceholderText(d.auto_name or "No name yet")
@@ -210,14 +215,20 @@ class DeviceDetailsDialog(QDialog):
         self.last_seen.setText(f"{relative_time(d.last_seen)}  ({full_time(d.last_seen)})")
 
         self.alias_list.clear()
-        for a in aliases:
-            was = a.snapshot.get("name") or a.snapshot.get("auto_name") or ""
-            seen = f"last seen {relative_time(a.last_seen)} at {a.last_ip}" if a.last_seen and a.last_ip else ""
-            self.alias_list.addItem(f"{a.alias_mac}  -  {a.last_ip}" if a.last_ip else a.alias_mac)
-            self.alias_list.item(self.alias_list.count() - 1).setToolTip(
-                "  ".join(x for x in (a.alias_mac, f"(was {was})" if was else "", seen) if x))
-            self.alias_list.item(self.alias_list.count() - 1).setData(Qt.ItemDataRole.UserRole, a.alias_mac)
-        self.alias_list.setFixedHeight(max(1, min(len(aliases), 3)) * 26 + 10)
+        for info in infos if aliases else []:  # every MAC with its own address and time, the main one first
+            when = relative_time(info.seen) if info.seen else "unknown"
+            text = f"{info.mac}  -  {info.ip or 'address unknown'}  -  {when}"
+            self.alias_list.addItem(text + ("  (main)" if info.primary else ""))
+            item = self.alias_list.item(self.alias_list.count() - 1)
+            was = "" if info.primary else next(
+                (a.snapshot.get("name") or a.snapshot.get("auto_name") for a in aliases if a.alias_mac == info.mac), "")
+            item.setToolTip("  ".join(x for x in (text, f"(was {was})" if was else "") if x)
+                            + (f"\nlast seen {full_time(info.seen)}" if info.seen else ""))
+            if info.primary:
+                item.setFlags(Qt.ItemFlag.ItemIsEnabled)  # only merged MACs can be unmerged
+            else:
+                item.setData(Qt.ItemDataRole.UserRole, info.mac)
+        self.alias_list.setFixedHeight(max(1, min(len(aliases) + 1, 4)) * 26 + 10)
         self.alias_box.setVisible(bool(aliases))
         self._sync_unmerge()
         others = [o for o in self.store.devices() if o.mac != self.mac]

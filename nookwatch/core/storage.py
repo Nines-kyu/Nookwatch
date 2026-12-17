@@ -81,6 +81,21 @@ MIGRATIONS: list[str] = [
         imported_at  TEXT NOT NULL
     );
     """,
+    # v6: each MAC keeps its own last address. `last_ip`/`last_seen` stay the device's latest over all its
+    # MACs; `own_ip`/`own_seen` are the primary MAC's own (aliases keep theirs in device_aliases).
+    # Names imported before they were remembered are remembered now.
+    """
+    ALTER TABLE devices ADD COLUMN own_ip   TEXT NOT NULL DEFAULT '';
+    ALTER TABLE devices ADD COLUMN own_seen TEXT;
+    UPDATE devices SET own_ip = last_ip, own_seen = last_seen WHERE mac NOT IN (SELECT mac FROM device_aliases);
+    -- Merged before this version: the primary's own address wasn't kept. Its last answer is the end of its
+    -- last closed session; the address is unknown.
+    UPDATE devices SET own_seen = (SELECT MAX(ended_at) FROM sessions
+                                   WHERE sessions.mac = devices.mac AND ended_at IS NOT NULL)
+        WHERE mac IN (SELECT mac FROM device_aliases);
+    INSERT OR IGNORE INTO imported_names (mac, name, imported_at)
+        SELECT mac, auto_name, datetime('now') FROM devices WHERE auto_source = 'import' AND auto_name != '';
+    """,
 ]
 
 EDITABLE_FIELDS = {"name", "owner", "type", "known", "notes", "acknowledged"}
@@ -119,6 +134,8 @@ class Device:
     acknowledged: bool
     auto_name: str = ""
     auto_source: str = ""
+    own_ip: str = ""  # the primary MAC's own last address and time (last_ip/last_seen cover all its MACs)
+    own_seen: datetime | None = None
 
     @property
     def display_name(self) -> str:
@@ -147,6 +164,7 @@ class Device:
             last_seen=parse_time(row["last_seen"]), online=bool(row["online"]),
             missed_scans=row["missed_scans"], notified_at=parse_time(row["notified_at"]),
             acknowledged=bool(row["acknowledged"]), auto_name=row["auto_name"], auto_source=row["auto_source"],
+            own_ip=row["own_ip"], own_seen=parse_time(row["own_seen"]),
         )
 
 
@@ -308,12 +326,18 @@ class Store:
         if source is None or target is None:
             raise ValueError("Both devices must exist to merge them")
         row = dict(self.conn.execute("SELECT * FROM devices WHERE mac = ?", (source_mac,)).fetchone())
+        # Each MAC keeps its own last address: the source's own goes to its alias row, and the target's own
+        # is pinned before the device-level address may be replaced by the fresher source's.
+        src_seen = source.own_seen or source.last_seen
+        src_ip = source.own_ip if source.own_seen else source.last_ip
         with self.conn:
+            self.conn.execute(
+                "UPDATE devices SET own_ip = last_ip, own_seen = last_seen WHERE mac = ? AND own_seen IS NULL"
+                " AND NOT EXISTS (SELECT 1 FROM device_aliases WHERE mac = devices.mac)", (target_mac,))
             self.conn.execute(
                 "INSERT INTO device_aliases (alias_mac, mac, merged_at, last_ip, last_seen, snapshot)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
-                (source_mac, target_mac, _iso(now or utcnow()), source.last_ip, _iso(source.last_seen),
-                 json.dumps(row)),
+                (source_mac, target_mac, _iso(now or utcnow()), src_ip, _iso(src_seen), json.dumps(row)),
             )
             # Aliases the source already had now point at the target.
             self.conn.execute("UPDATE device_aliases SET mac = ? WHERE mac = ? AND alias_mac != ?",
@@ -385,6 +409,7 @@ class Store:
             "acknowledged": snap.get("acknowledged", 1), "auto_name": snap.get("auto_name", ""),
             "auto_source": snap.get("auto_source", ""),
         }
+        values["own_ip"], values["own_seen"] = values["last_ip"], values["last_seen"]
         with self.conn:
             self.conn.execute("DELETE FROM device_aliases WHERE alias_mac = ?", (alias_mac,))
             self.conn.execute(
@@ -469,9 +494,10 @@ class Store:
                 stored_vendor = "" if private else maker
                 if mac not in existing:
                     self.conn.execute(
-                        "INSERT INTO devices (mac, last_ip, vendor, private_mac, first_seen, last_seen, online)"
-                        " VALUES (?, ?, ?, ?, ?, ?, 1)",
-                        (mac, s.ip, stored_vendor if stored_vendor is not None else "", int(private), ts, ts),
+                        "INSERT INTO devices (mac, last_ip, vendor, private_mac, first_seen, last_seen, online,"
+                        " own_ip, own_seen) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                        (mac, s.ip, stored_vendor if stored_vendor is not None else "", int(private), ts, ts,
+                         s.ip, ts),
                     )
                     outcome.new_devices.append(mac)
                     self._open_session(mac, ts)
@@ -480,8 +506,8 @@ class Store:
                     self._seen(existing[mac], mac, s.seen_at, session_gap, outcome)
                     self.conn.execute(
                         "UPDATE devices SET last_ip = ?, last_seen = ?, online = 1, missed_scans = 0,"
-                        " vendor = COALESCE(vendor, ?), private_mac = ? WHERE mac = ?",
-                        (s.ip, ts, stored_vendor, int(private), mac),
+                        " own_ip = ?, own_seen = ?, vendor = COALESCE(vendor, ?), private_mac = ? WHERE mac = ?",
+                        (s.ip, ts, s.ip, ts, stored_vendor, int(private), mac),
                     )
 
             if not result.cancelled:

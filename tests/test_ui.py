@@ -718,12 +718,14 @@ def test_merge_flow_from_the_window(env, monkeypatch):
     assert store.aliases() == {NEW_PHONE: PHONE}
 
     dialog = DeviceDetailsDialog(store, PHONE)
-    assert dialog.alias_list.count() == 1 and NEW_PHONE in dialog.alias_list.item(0).text()
+    assert dialog.alias_list.count() == 2 and NEW_PHONE in dialog.alias_list.item(1).text()  # main MAC + the alias
     assert not dialog.alias_box.isHidden()
     assert not dialog.unmerge_button.isEnabled()  # nothing selected yet
     dialog.unmerge_selected()
     assert store.aliases() == {NEW_PHONE: PHONE}
-    dialog.alias_list.setCurrentRow(0)
+    dialog.alias_list.setCurrentRow(0)  # the main MAC isn't selectable
+    assert not dialog.unmerge_button.isEnabled()
+    dialog.alias_list.setCurrentRow(1)
     assert dialog.unmerge_button.isEnabled()
     monkeypatch.setattr(merge_dialog, "run_unmerge", lambda parent, st, mac, ask=True: st.unmerge(mac) and True)
     import nookwatch.ui.details_dialog as dd
@@ -833,7 +835,8 @@ def test_header_shows_the_active_mac_after_a_merge(env, monkeypatch):
 
     store, sweep, controller = env
     scan(controller)
-    store.conn.execute("UPDATE devices SET last_seen = '2026-01-01T00:00:00+00:00'")  # (scans are seconds apart here)
+    store.conn.execute("UPDATE devices SET last_seen = '2026-01-01T00:00:00+00:00',"
+                       " own_seen = '2026-01-01T00:00:00+00:00'")  # (scans are seconds apart here)
     sweep.pairs = [p for p in sweep.pairs if p[1] != PHONE] + [("192.168.1.166", NEW_PHONE)]  # old MAC gone
     scan(controller)
     store.merge_devices(NEW_PHONE, PHONE)
@@ -907,3 +910,26 @@ def test_checkboxes_are_drawn_in_the_accent_colour(qapp):
     assert any(QColor(on.pixel(x, mid.y())).name() == theme.ACCENT.lower() for x in range(on.width()))
     assert not any(QColor(off.pixel(x, mid.y())).name() == theme.ACCENT.lower() for x in range(off.width()))
     box.deleteLater()
+
+
+def test_details_lists_each_mac_with_its_own_address_and_time(env):
+    from nookwatch.ui.details_dialog import DeviceDetailsDialog
+
+    store, sweep, controller = env
+    scan(controller)
+    store.conn.execute("UPDATE devices SET last_seen = '2026-01-01T00:00:00+00:00',"
+                       " own_seen = '2026-01-01T00:00:00+00:00'")
+    sweep.pairs = [("192.168.1.103", NEW_PHONE)]  # the other MAC answers from a different address
+    scan(controller)
+    store.merge_devices(NEW_PHONE, PHONE)
+    dialog = DeviceDetailsDialog(store, PHONE)
+    texts = [dialog.alias_list.item(i).text() for i in range(dialog.alias_list.count())]
+    assert len(texts) == 2
+    assert texts[0].startswith(PHONE) and "192.168.1.20" in texts[0] and texts[0].endswith("(main)")
+    assert texts[1].startswith(NEW_PHONE) and "192.168.1.103" in texts[1] and "192.168.1.20" not in texts[1]
+    assert not (dialog.alias_list.item(0).flags() & Qt.ItemFlag.ItemIsSelectable)  # only merged MACs can be unmerged
+    assert f"192.168.1.103 via {NEW_PHONE} (merged)" in dialog.subtitle.text()
+    assert "192.168.1.20" not in dialog.subtitle.text()
+    dialog.alias_list.setCurrentRow(1)
+    assert dialog.unmerge_button.isEnabled()
+    dialog.deleteLater()

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timezone
 
 from nookwatch.core import names
 from nookwatch.core.storage import Alias, Device
@@ -14,15 +16,30 @@ from nookwatch.core.storage import Alias, Device
 MIN_NAME_LENGTH = 4  # "tv" or "pc" would match far too much
 
 
-def active_mac(device: Device, aliases: Iterable[Alias]) -> str:
-    """The MAC the device was last seen under: a merged MAC if it answered last (same time and address)."""
-    best = device.mac
-    newest = None
-    for a in aliases:
-        if a.last_seen and a.last_seen == device.last_seen and a.last_ip == device.last_ip:
-            if newest is None or a.last_seen > newest:
-                best, newest = a.alias_mac, a.last_seen
-    return best
+@dataclass(frozen=True)
+class MacInfo:
+    """One of a device's MACs with the address and time it was last seen under."""
+
+    mac: str
+    ip: str
+    seen: datetime | None
+    primary: bool
+
+
+def mac_infos(device: Device, aliases: Iterable[Alias]) -> list[MacInfo]:
+    """The primary MAC first, then each merged MAC, every one with its own last address and time."""
+    aliases = list(aliases)
+    if device.own_seen is None and not aliases:  # a plain device: its address is its own
+        primary = MacInfo(device.mac, device.last_ip, device.last_seen, True)
+    else:
+        primary = MacInfo(device.mac, device.own_ip, device.own_seen, True)
+    return [primary] + [MacInfo(a.alias_mac, a.last_ip, a.last_seen, False) for a in aliases]
+
+
+def active(device: Device, aliases: Iterable[Alias]) -> MacInfo:
+    """The MAC that answered last, paired with that MAC's own address (the primary wins a tie)."""
+    floor = datetime.min.replace(tzinfo=timezone.utc)
+    return max(mac_infos(device, aliases), key=lambda i: (i.seen or floor, i.primary))
 
 
 def _key(name: str) -> str:

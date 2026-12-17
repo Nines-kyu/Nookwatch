@@ -74,20 +74,88 @@ def test_remembered_import_follows_a_merged_mac():
         assert s.apply_imported_names() == 0
 
 
-def test_active_mac_is_the_one_that_answered_last():
+def who(s, mac):
+    i = merge.active(s.device(mac), s.aliases_of(mac))
+    return i.mac, i.ip
+
+
+def test_active_mac_is_the_one_that_answered_last_with_its_own_address():
     with Store() as s:
         record(s, ("192.168.1.10", OLD))
         record(s, ("192.168.1.77", NEW), minutes=5)
         s.merge_devices(NEW, OLD)
-        d = s.device(OLD)
-        assert merge.active_mac(d, s.aliases_of(OLD)) == NEW  # the merged MAC is the fresher one
+        assert who(s, OLD) == (NEW, "192.168.1.77")  # the merged MAC is the fresher one
         record(s, ("192.168.1.10", OLD), minutes=10)
-        d = s.device(OLD)
-        assert merge.active_mac(d, s.aliases_of(OLD)) == OLD
+        assert who(s, OLD) == (OLD, "192.168.1.10")
         record(s, ("192.168.1.10", OLD), ("192.168.1.78", NEW), minutes=15)  # both: own MAC wins
-        assert merge.active_mac(s.device(OLD), s.aliases_of(OLD)) == OLD
+        assert who(s, OLD) == (OLD, "192.168.1.10")
         record(s, ("192.168.1.78", NEW), minutes=20)
-        assert merge.active_mac(s.device(OLD), s.aliases_of(OLD)) == NEW
+        assert who(s, OLD) == (NEW, "192.168.1.78")
+
+
+def test_every_mac_keeps_its_own_last_address_and_time():
+    """The primary was last at .166, the merged MAC at .103, later: neither address leaks to the other."""
+    with Store() as s:
+        record(s, ("192.168.1.166", OLD))
+        record(s, ("192.168.1.103", NEW), minutes=5)
+        s.merge_devices(NEW, OLD)
+        record(s, ("192.168.1.166", OLD), minutes=10)
+        record(s, ("192.168.1.103", NEW), minutes=15)
+        infos = {i.mac: i for i in merge.mac_infos(s.device(OLD), s.aliases_of(OLD))}
+        assert (infos[OLD].ip, infos[OLD].seen) == ("192.168.1.166", T0 + timedelta(minutes=10))
+        assert (infos[NEW].ip, infos[NEW].seen) == ("192.168.1.103", T0 + timedelta(minutes=15))
+        assert infos[OLD].primary and not infos[NEW].primary
+        assert who(s, OLD) == (NEW, "192.168.1.103")  # the header pairs the MAC with *its* address
+        record(s, ("192.168.1.166", OLD), minutes=20)
+        assert who(s, OLD) == (OLD, "192.168.1.166")
+        assert s.aliases_of(OLD)[0].last_ip == "192.168.1.103"
+
+
+def test_merging_pins_the_primary_address_before_the_fresher_alias_takes_over_the_device_level_one():
+    with Store() as s:
+        record(s, ("192.168.1.166", OLD))
+        record(s, ("192.168.1.103", NEW), minutes=5)
+        s.merge_devices(NEW, OLD)
+        d = s.device(OLD)
+        assert (d.last_ip, d.own_ip, d.own_seen) == ("192.168.1.103", "192.168.1.166", T0)
+        s.unmerge(NEW)  # unmerging hands each MAC its own address back
+        assert (s.device(NEW).last_ip, s.device(NEW).own_ip) == ("192.168.1.103", "192.168.1.103")
+
+
+def test_chained_merge_keeps_the_sources_own_address_in_its_alias():
+    with Store() as s:
+        record(s, ("192.168.1.166", OLD), ("192.168.1.5", LAPTOP))
+        record(s, ("192.168.1.103", NEW), minutes=5)
+        s.merge_devices(NEW, OLD)
+        record(s, ("192.168.1.166", OLD), minutes=10)
+        s.merge_devices(OLD, LAPTOP)
+        infos = {i.mac: (i.ip) for i in merge.mac_infos(s.device(LAPTOP), s.aliases_of(LAPTOP))}
+        assert infos[OLD] == "192.168.1.166" and infos[NEW] == "192.168.1.103"
+
+
+def test_v5_database_backfills_own_addresses_and_remembers_old_imports(tmp_path):
+    import sqlite3
+
+    from nookwatch.core import storage
+
+    path = tmp_path / "v5.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("".join(storage.MIGRATIONS[:5]) + "PRAGMA user_version = 5;")
+    t = "2026-12-02T10:00:00+00:00"
+    for mac, ip, src in ((OLD, "192.168.1.9", ""), (NEW, "192.168.1.8", "import"), (LAPTOP, "192.168.1.5", "")):
+        conn.execute("INSERT INTO devices (mac, last_ip, first_seen, last_seen, auto_name, auto_source)"
+                     " VALUES (?, ?, ?, ?, ?, ?)", (mac, ip, t, t, "imp" if src else "", src))
+    conn.execute("INSERT INTO device_aliases (alias_mac, mac, merged_at, last_ip, last_seen) VALUES (?, ?, ?, ?, ?)",
+                 ("da:cc:cc:00:00:03", LAPTOP, t, "192.168.1.7", t))
+    conn.execute("INSERT INTO sessions (mac, started_at, ended_at) VALUES (?, ?, ?)",
+                 (LAPTOP, "2026-12-01T10:00:00+00:00", "2026-12-01T12:00:00+00:00"))
+    conn.commit()
+    conn.close()
+    with Store(path) as s:
+        assert (s.device(OLD).own_ip, s.device(NEW).own_ip) == ("192.168.1.9", "192.168.1.8")
+        merged = s.device(LAPTOP)  # merged before: address unknown, time = end of its last session
+        assert (merged.own_ip, merged.own_seen.isoformat()) == ("", "2026-12-01T12:00:00+00:00")
+        assert s.imported_names() == {NEW: "imp"}
 
 
 def test_timeline_slices_keep_the_spans_for_hover_hints():
